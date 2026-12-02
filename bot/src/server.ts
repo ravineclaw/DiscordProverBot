@@ -53,7 +53,7 @@ export function createInteractionServer(options: ServerOptions): Server {
     if (interaction.type !== 2 || !message || !invoker) return end(res, 400);
     if (isReplay(interaction.id, Number(timestamp))) return end(res, 401);
 
-    respond(res, ephemeral("Creating your proof. It will arrive by DM."));
+    respond(res, ephemeral("Creating proof, check your DMs."));
     const proof = buildProof(timestamp, signature, body, options.publicKeyHex);
     await options.prove({ interaction, message, invoker, proof });
   }

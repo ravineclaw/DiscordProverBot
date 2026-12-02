@@ -30,11 +30,11 @@ export async function deliverProof(
   } catch (error) {
     logError(error);
     await reply(
-      "I couldn't DM you the proof. Check that your privacy settings allow DMs from this app, then run the command again.",
+      "Couldn't DM you. Allow DMs from this app and try again.",
     ).catch(logError);
     return;
   }
-  await reply("Proof sent to your DMs.").catch(logError);
+  await reply("Sent to your DMs.").catch(logError);
 }
 
 function logError(error: unknown): void {

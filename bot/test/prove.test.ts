@@ -51,7 +51,7 @@ test("sends the placeholder, deletes it, then sends the proof", async () => {
     "send",
     "delete",
     "send message-9.proof.json",
-    "editReply Proof sent to your DMs.",
+    "editReply Sent to your DMs.",
   ]);
 });
 
@@ -59,7 +59,7 @@ test("says so in the ephemeral reply when the DM fails", async (t) => {
   t.mock.method(console, "error", () => {});
   const { api, calls } = fakeApi("send");
   await deliverProof(api, request, "https://example.test/");
-  assert.match(calls.at(-1)!, /^editReply I couldn't DM you/);
+  assert.match(calls.at(-1)!, /^editReply Couldn't DM you/);
 });
 
 test("summary names the message and links to it", () => {
@@ -74,7 +74,7 @@ test("summary cuts long content and keeps it inside its code block", () => {
   const long = { ...message, content: "```\n" + "😀".repeat(3000) };
   const summary = buildSummary(interaction, long, 1_800_000_000, "https://example.test/");
   assert.ok(summary.length <= MESSAGE_LIMIT);
-  assert.match(summary, /cut short/);
+  assert.match(summary, /cut off/);
   assert.equal(summary.split("```").length, 3);
   assert.ok(summary.isWellFormed());
 });

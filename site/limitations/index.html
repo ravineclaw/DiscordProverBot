@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>What a Discord message proof does not show</title>
+<title>Limitations</title>
 <style>
   :root { color-scheme: light dark; }
   :root[data-theme="light"] { color-scheme: light; }
@@ -18,24 +18,15 @@
 </head>
 <body>
 <main>
-<h1>What a proof does not show</h1>
-<p><a href="../index.html">Back to the verifier</a></p>
-
-<h2>What it does show</h2>
-<p>Discord signed the message as it was when someone ran the command. That covers the text, the author, the times and details of any attachment such as its name and size.</p>
-
-<h2>What it leaves out</h2>
+<h1>Limitations</h1>
+<p><a href="../index.html">Back</a></p>
 <ul>
-  <li>Messages nobody saved a proof of. They may sit between the ones shown, so check the channel itself for context.</li>
-  <li>What a message said before an earlier edit, or after a later one.</li>
-  <li>What is inside an attachment. Discord does not sign the file itself or any hash of it.</li>
-</ul>
-
-<h2>Before you rely on or share a file</h2>
-<ul>
-  <li>Checking needs Discord to still publish the application's key. If the application is deleted or banned, the key may be gone.</li>
-  <li>The file includes details about the person who ran the command. Removing anything breaks the signature.</li>
-  <li>Wait 15 minutes before sharing a new file. Until then it holds a working access token.</li>
+  <li>Only proven messages are shown. Check the original channel for context.</li>
+  <li>A proof shows the message as it was when the command was run.</li>
+  <li>Discord does not sign attachment contents or hashes.</li>
+  <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
+  <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
+  <li>The file holds a token that works for 15 minutes. Don't share it before then.</li>
 </ul>
 </main>
 </body>

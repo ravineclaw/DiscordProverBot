@@ -35,19 +35,19 @@ export function buildSummary(
   ].join("\n");
 
   const tail = [
-    `Verify: upload the attached file at ${verifierUrl}`,
-    `Don't share the file before <t:${signedAt + TOKEN_LIFETIME_SECONDS}:t>. Until then it holds a working interaction token.`,
+    `Verify at ${verifierUrl}`,
+    `Don't share the file before <t:${signedAt + TOKEN_LIFETIME_SECONDS}:t>.`,
   ].join("\n");
 
   const wrap = (content: string) => `${head}\n\`\`\`\n${content}\n\`\`\`\n${tail}`;
 
-  if (!message.content) return wrap("(no text content)");
+  if (!message.content) return wrap("(no text)");
 
   const content = fenceSafe(message.content);
   const full = wrap(content);
   if (full.length <= MESSAGE_LIMIT) return full;
 
-  const note = "\n[cut short, the proof file has everything]";
+  const note = "\n[cut off, full text is in the file]";
   const room = MESSAGE_LIMIT - wrap(note).length;
   // Do not leave half of a surrogate pair at the cut.
   const cut = content.slice(0, room).replace(/[\ud800-\udbff]$/, "");

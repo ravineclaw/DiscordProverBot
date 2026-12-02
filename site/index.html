@@ -19,6 +19,7 @@
   input[type=text] { font: 13px ui-monospace, monospace; padding: 4px 6px; width: 100%; box-sizing: border-box; }
   .drop { display: block; border: 1px dashed var(--dim); padding: 28px 16px; text-align: center; margin: 16px 0; cursor: pointer; }
   .drop.over { border-style: solid; }
+  .links { display: flex; gap: 16px; font-size: 13px; }
   .dim { color: var(--dim); font-size: 13px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
   ul { list-style: none; padding: 0; margin: 0; }
@@ -92,20 +93,19 @@
 <body>
 <main>
 <h1>Discord message verifier</h1>
-<p>Check that Discord really signed the message in a <code>.proof.json</code> file. Your files are not uploaded.</p>
-<p class="dim"><a href="limitations/index.html">What a proof does not show</a> · <a href="https://github.com/ravineclaw/DiscordProverBot">Source code</a></p>
-<noscript><p class="bad">This page needs JavaScript.</p></noscript>
+<p class="links"><a href="limitations/index.html">Limitations</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a></p>
+<noscript><p class="bad">Needs JavaScript.</p></noscript>
 
-<label class="drop" id="drop">Drop proof files here, or click to choose
+<label class="drop" id="drop">Drop .proof.json files here or click to choose
   <input type="file" id="picker" multiple accept=".json,application/json" hidden>
 </label>
 
 <div id="keys"></div>
 <section id="fileSection" hidden><h2>Files</h2><ul id="files"></ul>
-  <p><button id="bundle" hidden>Download as one file</button> <button id="clear">Clear all</button></p>
+  <p><button id="bundle" hidden>Download bundle</button> <button id="clear">Clear</button></p>
 </section>
 <section id="messageSection" hidden><h2>Messages</h2>
-  <p class="notice">You are only seeing messages that have a proof. Others may be missing between them, so check the channel itself for context.</p>
+  <p class="notice">Only proven messages are shown. There may be others between them.</p>
   <div id="messages"></div>
 </section>
 </main>
@@ -141,22 +141,22 @@ const session = {
 function parseProof(file, proof) {
   const entry = { file, proof, status: "failed", reason: "" };
   try {
-    if (!proof || proof.v !== 1) throw "Not a version 1 proof";
-    if (typeof proof.timestamp !== "string" || !/^[0-9]+$/.test(proof.timestamp)) throw "Timestamp is not digits only";
-    if (typeof proof.signature !== "string" || !/^[0-9a-f]{128}$/i.test(proof.signature)) throw "Signature is not valid hex";
-    if (typeof proof.body_b64 !== "string") throw "Body is missing";
+    if (!proof || proof.v !== 1) throw "Not a v1 proof";
+    if (typeof proof.timestamp !== "string" || !/^[0-9]+$/.test(proof.timestamp)) throw "Bad timestamp";
+    if (typeof proof.signature !== "string" || !/^[0-9a-f]{128}$/i.test(proof.signature)) throw "Bad signature format";
+    if (typeof proof.body_b64 !== "string") throw "No body";
     entry.body = b64Bytes(proof.body_b64);
     const interaction = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(entry.body));
     if (interaction.type !== 2 || interaction.data?.type !== 3) throw "Not a message command";
     const message = interaction.data.resolved?.messages?.[interaction.data.target_id];
-    if (!message || message.id !== interaction.data.target_id || !message.author) throw "The signed body has no message";
-    if (!isId(interaction.application_id)) throw "The signed body has no application ID";
+    if (!message || message.id !== interaction.data.target_id || !message.author) throw "No message in the proof";
+    if (!isId(interaction.application_id)) throw "No application ID";
     if (proof.application_id !== undefined && proof.application_id !== interaction.application_id) {
-      throw "Application ID in the file differs from the signed one";
+      throw "Application ID does not match";
     }
     Object.assign(entry, { interaction, message, appId: interaction.application_id, status: "waiting" });
   } catch (error) {
-    entry.reason = typeof error === "string" ? error : "Could not be read as a proof";
+    entry.reason = typeof error === "string" ? error : "Could not read this proof";
   }
   return entry;
 }
@@ -219,7 +219,7 @@ async function verifyApp(appId) {
   try {
     cryptoKey = await crypto.subtle.importKey("raw", hexBytes(hex), { name: "Ed25519" }, false, ["verify"]);
   } catch {
-    for (const e of entries) if (e.appId === appId) Object.assign(e, { status: "failed", reason: "This browser cannot check Ed25519 signatures. Use a current browser." });
+    for (const e of entries) if (e.appId === appId) Object.assign(e, { status: "failed", reason: "This browser can't verify Ed25519. Try a newer one." });
     return render();
   }
   for (const entry of entries.filter((e) => e.appId === appId)) {
@@ -229,35 +229,35 @@ async function verifyApp(appId) {
     signed.set(entry.body, prefix.length);
     const ok = await crypto.subtle.verify("Ed25519", cryptoKey, hexBytes(entry.proof.signature), signed);
     entry.status = ok ? "verified" : "failed";
-    entry.reason = ok ? "" : "Signature does not match. The file was changed, or the key is wrong.";
+    entry.reason = ok ? "" : "Bad signature";
   }
   render();
 }
 
 function keyBox(appId) {
   const key = keys.get(appId);
-  if (key.state === "loading") return el("p", { className: "dim" }, "Getting the key from Discord…");
+  if (key.state === "loading") return el("p", { className: "dim" }, "Fetching key…");
   if (key.state === "ready") {
-    const source = key.source === "fetched" ? "fetched from Discord" : "pasted by you";
-    const line = el("p", { className: "dim" }, `Checked with the key for application ${appId}, ${source}. `);
+    const source = key.source === "fetched" ? "Key from Discord" : "Pasted key";
+    const line = el("p", { className: "dim" }, `${source}, app ${appId} `);
     if (key.source === "pasted" && entries.some((e) => e.appId === appId && e.status === "failed")) {
       line.append(el("button", { onclick: () => { keys.set(appId, { state: "needed" }); session.set("key:" + appId, ""); render(); } }, "Paste a different key"));
     }
     return line;
   }
-  const box = el("div", { className: "keybox" }, el("strong", {}, "Discord's key is needed"), el("div", { className: "dim" }, `Application ${appId}`));
-  const input = el("input", { type: "text", placeholder: "verify_key, or the whole page you copied" });
+  const box = el("div", { className: "keybox" }, el("strong", {}, "Paste the key"), el("div", { className: "dim" }, `App ${appId}`));
+  const input = el("input", { type: "text", placeholder: "verify_key" });
   const error = el("div", { className: "bad" });
   const use = () => {
     const hex = input.value.match(/"verify_key"\s*:\s*"([0-9a-f]{64})"/i)?.[1] ?? input.value.trim();
-    if (!isKey(hex)) { error.textContent = "That is not a 64 character key."; return; }
+    if (!isKey(hex)) { error.textContent = "Not a valid key"; return; }
     setKey(appId, hex, "pasted");
   };
   input.onkeydown = (e) => { if (e.key === "Enter") use(); };
-  if (key.error) box.append(el("div", { className: "warn" }, `It could not be fetched automatically (${key.error}).`));
+  if (key.error) box.append(el("div", { className: "warn" }, `Couldn't fetch it (${key.error})`));
   box.append(
-    el("p", {}, "Open ", el("a", { href: keyUrl(appId), target: "_blank", rel: "noreferrer" }, keyUrl(appId)),
-      ", copy the verify_key value and paste it here. Never use a key someone sent you."),
+    el("p", {}, "Copy verify_key from ", el("a", { href: keyUrl(appId), target: "_blank", rel: "noreferrer" }, keyUrl(appId)),
+      ". Don't use a key someone sent you."),
     input, el("p", {}, el("button", { onclick: use }, "Use key")), error);
   return box;
 }
@@ -273,12 +273,12 @@ function fileRow(entry) {
   const key = keys.get(entry.appId);
   const embedded = entry.proof?.key_at_proof_time;
   if (key?.hex && typeof embedded === "string" && embedded.toLowerCase() !== key.hex) {
-    row.append(el("div", { className: "warn" }, "The key saved in this file is not Discord's key, so it was ignored."));
+    row.append(el("div", { className: "warn" }, "Key in the file doesn't match, ignored"));
   }
   if (entry.status === "verified") {
     const runner = entry.interaction.member?.user ?? entry.interaction.user;
     row.append(el("div", { className: "dim" },
-      `Saved by ${runner ? `${nameOf(runner)}, ID ${runner.id},` : "an unknown user"} on ${when(entry.proof.timestamp * 1000)}`));
+      `By ${runner ? `${runner.username} (${runner.id})` : "unknown"}, ${when(entry.proof.timestamp * 1000)}`));
   }
   return row;
 }
@@ -371,7 +371,7 @@ function inline(text, mentions) {
     if (m[1]) out.push(m[1]);
     else if (m[2] || m[3]) out.push(el("code", {}, m[2] || m[3]));
     else if (m[4]) {
-      const spoiler = wrap("span", m[4], { className: "spoiler", title: "Spoiler, click to show" });
+      const spoiler = wrap("span", m[4], { className: "spoiler", title: "Spoiler" });
       spoiler.onclick = () => spoiler.classList.add("shown");
       out.push(spoiler);
     } else if (m[5]) out.push(wrap("strong", m[5]));
@@ -440,7 +440,7 @@ function embed(e, mentions) {
     node.append(el("div", { className: "fields" }, ...e.fields.map((f) =>
       el("div", { className: f.inline ? "inline" : "" }, el("strong", {}, f.name), el("div", {}, ...markdown(String(f.value), mentions))))));
   }
-  if (e.image || e.thumbnail || e.video) node.append(el("div", { className: "note" }, "Embed media is not shown."));
+  if (e.image || e.thumbnail || e.video) node.append(el("div", { className: "note" }, "Media not shown"));
   if (e.footer?.text) node.append(el("div", { className: "note" }, e.footer.text));
   return node;
 }
@@ -454,18 +454,18 @@ function body(message, edited) {
   for (const e of message.embeds ?? []) parts.push(embed(e, mentions));
   if (!message.content && marker) parts.push(marker);
   const extra = [];
-  if (message.sticker_items?.length) extra.push(message.sticker_items.length === 1 ? "a sticker" : "stickers");
-  if (message.poll) extra.push("a poll");
-  if (message.components?.length) extra.push("buttons or other components");
-  if (extra.length) parts.push(el("div", { className: "note" }, `Also holds ${extra.join(", ")}, not shown here.`));
-  if (!parts.length) parts.push(el("div", { className: "note" }, "No text."));
+  if (message.sticker_items?.length) extra.push("sticker");
+  if (message.poll) extra.push("poll");
+  if (message.components?.length) extra.push("components");
+  if (extra.length) parts.push(el("div", { className: "note" }, `Not shown: ${extra.join(", ")}`));
+  if (!parts.length) parts.push(el("div", { className: "note" }, "(no text)"));
   return parts;
 }
 
 function replyLine(message) {
   const quoted = message.referenced_message;
   if (!quoted?.author) {
-    return el("div", { className: "replyline" }, el("span", {}, quoted === null ? "Original message was deleted" : "The message replied to is not in this proof"));
+    return el("div", { className: "replyline" }, el("span", {}, quoted === null ? "Original message was deleted" : "Original message not included"));
   }
   return el("div", { className: "replyline" }, avatar(quoted.author), el("b", {}, displayName(quoted.author)),
     el("span", {}, quoted.content || "Attachment"));
@@ -493,7 +493,7 @@ function messageNode(record, grouped) {
 
   if (snapshot) {
     node.append(el("div", { className: "forward" },
-      el("div", { className: "note" }, el("em", {}, "↪ Forwarded. The original author is not in the proof.")),
+      el("div", { className: "note" }, el("em", {}, "↪ Forwarded, original author unknown")),
       ...body(snapshot)));
     if (message.content) node.append(...body({ content: message.content, mentions: message.mentions }, message.edited_timestamp));
   } else {
@@ -501,9 +501,9 @@ function messageNode(record, grouped) {
   }
 
   if (record.history.length > 1) {
-    node.append(el("details", {}, el("summary", {}, record.history.length === 2 ? "Earlier version" : `${record.history.length - 1} earlier versions`),
+    node.append(el("details", {}, el("summary", {}, `Earlier versions (${record.history.length - 1})`),
       ...record.history.slice(0, -1).map((v) => el("div", { className: "forward" },
-        el("div", { className: "note" }, `As of ${stamp(v.proofs[0].proof.timestamp * 1000)}`), ...body(v.message)))));
+        el("div", { className: "note" }, `Proven ${stamp(v.proofs[0].proof.timestamp * 1000)}`), ...body(v.message)))));
   }
   node.append(el("div", { className: "tools" },
     el("span", {}, author.username), copyButton(author.id),
@@ -586,7 +586,7 @@ function attachment(a) {
   const node = el("div", { className: "att" },
     el("div", { className: "file" }, a.filename),
     el("div", { className: "note" }, `${a.content_type ?? "unknown type"}, ${Number(a.size).toLocaleString()} bytes${dims}`),
-    el("div", {}, el("button", { onclick: () => input.click() }, "Compare with your copy"), input),
+    el("div", {}, el("button", { onclick: () => input.click() }, "Compare file"), input),
     result);
   node.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); };
   node.ondrop = async (e) => {
@@ -607,7 +607,7 @@ async function compare(a, file) {
     img.src = url;
   });
   const row = (label, signed, actual) => el("div", { className: signed === actual ? "ok" : "bad" },
-    `${label}: ${signed === actual ? "matches" : `differs (signed ${signed}, yours ${actual})`}`);
+    signed === actual ? `${label} matches` : `${label} differs (signed ${signed}, yours ${actual})`);
   const result = el("div", {}, row("Size", a.size, file.size));
   if (a.content_type) result.append(row("Type", a.content_type.split(";")[0], file.type));
   if (a.width && a.height) result.append(row("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image"));
@@ -615,10 +615,10 @@ async function compare(a, file) {
   if (a.placeholder) {
     try {
       const { width, height, rgba } = thumbHashToRGBA(b64Bytes(a.placeholder));
-      const canvas = el("canvas", { width, height, title: "Signed placeholder" });
+      const canvas = el("canvas", { width, height, title: "Signed preview" });
       canvas.style.width = "120px";
       canvas.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
-      result.append(canvas, el("div", { className: "dim" }, image ? "Yours first, then the blurry preview Discord signed." : "The blurry preview Discord signed."));
+      result.append(canvas);
     } catch {}
   }
   result.append(el("div", { className: "warn" }, "Fine details not cryptographically verified."));

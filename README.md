@@ -2,7 +2,7 @@
 
 Independently verifiable proofs of Discord messages.
 
-**Status: planning. Nothing is implemented yet.**
+**Status: the bot is written but has not been run against Discord. The verifier page is written and tested with made-up samples only.**
 
 ## How it works
 
@@ -22,6 +22,21 @@ Not proven:
 - That no other messages sit between the ones shown
 - What a message said before an earlier edit
 - The bytes of an attachment. Any file hash is added by the bot and is not signed by Discord
+
+## Running the bot
+
+Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in, then:
+
+```sh
+cd bot
+npm ci
+npm test
+npm run build
+npm run register   # once, adds the "Prove message" command
+npm start
+```
+
+The bot listens on `127.0.0.1` only, so put an HTTPS proxy in front of it. In the Discord developer portal, set the Interactions Endpoint URL to `https://<your host>/api/interactions`.
 
 ## Layout
 

@@ -1,0 +1,95 @@
+import type { KeyObject } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { buildProof } from "./proof.ts";
+import type { ProveRequest } from "./prove.ts";
+import type { Interaction } from "./types.ts";
+import { verifySignature } from "./verify.ts";
+
+const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_AGE_SECONDS = 5 * 60;
+
+export interface ServerOptions {
+  publicKey: KeyObject;
+  publicKeyHex: string;
+  prove: (request: ProveRequest) => Promise<void>;
+  now?: () => number;
+}
+
+export function createInteractionServer(options: ServerOptions): Server {
+  const now = options.now ?? Date.now;
+  // Interaction IDs already handled, with the time each can be forgotten.
+  const seen = new Map<string, number>();
+
+  /**
+   * Every proof file is a validly signed request, so anyone holding one could
+   * post it back here. Old and repeated requests are refused.
+   */
+  function isReplay(id: string, signedAt: number): boolean {
+    const time = now() / 1000;
+    if (Math.abs(time - signedAt) > MAX_AGE_SECONDS) return true;
+    for (const [key, expires] of seen) if (expires < time) seen.delete(key);
+    if (seen.has(id)) return true;
+    seen.set(id, signedAt + MAX_AGE_SECONDS);
+    return false;
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.url !== "/api/interactions") return end(res, 404);
+    if (req.method !== "POST") return end(res, 405);
+
+    const body = await readBody(req);
+    if (!body) return end(res, 413);
+
+    const timestamp = header(req, "x-signature-timestamp");
+    const signature = header(req, "x-signature-ed25519");
+    if (!verifySignature(options.publicKey, timestamp, signature, body)) return end(res, 401);
+
+    const interaction = JSON.parse(body.toString("utf8")) as Interaction;
+    if (interaction.type === 1) return respond(res, { type: 1 });
+
+    const { data } = interaction;
+    const message = data?.type === 3 ? data.resolved?.messages?.[data.target_id] : undefined;
+    const invoker = interaction.member?.user ?? interaction.user;
+    if (interaction.type !== 2 || !message || !invoker) return end(res, 400);
+    if (isReplay(interaction.id, Number(timestamp))) return end(res, 401);
+
+    respond(res, ephemeral("Creating your proof. It will arrive by DM."));
+    const proof = buildProof(timestamp, signature, body, options.publicKeyHex);
+    await options.prove({ interaction, message, invoker, proof });
+  }
+
+  return createServer((req, res) => {
+    handle(req, res).catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : error);
+      if (!res.headersSent) end(res, 500);
+    });
+  });
+}
+
+async function readBody(req: IncomingMessage): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    // Keep reading past the limit so the 413 can still be delivered.
+    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+  }
+  return size <= MAX_BODY_BYTES ? Buffer.concat(chunks) : null;
+}
+
+function header(req: IncomingMessage, name: string): string {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : "";
+}
+
+const ephemeral = (content: string) => ({ type: 4, data: { content, flags: 64 } });
+
+function respond(res: ServerResponse, body: unknown): void {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+function end(res: ServerResponse, status: number): void {
+  res.writeHead(status);
+  res.end();
+}

@@ -1,0 +1,21 @@
+{
+  "name": "discord-prover-bot",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit -p tsconfig.check.json",
+    "test": "node --test test/*.test.ts",
+    "start": "node --env-file-if-exists=../.env dist/index.js",
+    "register": "node --env-file-if-exists=../.env src/register.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}

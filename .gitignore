@@ -6,3 +6,4 @@ dist/
 *.log
 payload-logs/
 *.proof.json
+logger/

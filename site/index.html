@@ -5,87 +5,107 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Discord message verifier</title>
 <style>
-  :root { color-scheme: light dark;
-    --bg: light-dark(#f3f4f6, #16181c); --panel: light-dark(#ffffff, #1f2227); --line: light-dark(#e1e4e8, #30343b);
-    --fg: light-dark(#1c1f24, #e6e8eb); --dim: light-dark(#646b75, #969da8); --accent: light-dark(#2f5fd0, #86a8ff);
-    --ok: light-dark(#1b7a37, #6fc787); --bad: light-dark(#b3261e, #ff8f86); --warn: light-dark(#80560a, #dfb45c); }
+  :root { color-scheme: light dark; --line: light-dark(#d4d4d4, #3a3a3a); --dim: light-dark(#666, #999);
+    --ok: light-dark(#176b2c, #6cc57f); --bad: light-dark(#a3201b, #ff8a80); --warn: light-dark(#7a5200, #e0b354); }
   :root[data-theme="light"] { color-scheme: light; }
   :root[data-theme="dark"] { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--fg); }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
-  h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 16px; margin: 0; }
-  h3 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 20px 0 8px; overflow-wrap: anywhere; }
-  p { margin: 8px 0; }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  nav { display: flex; gap: 16px; font-size: 14px; }
-  button { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
-  button:hover { border-color: var(--dim); }
-  button.quiet { border: 0; background: none; color: var(--dim); padding: 0; font-size: 12px; }
-  button.quiet:hover { color: var(--accent); }
-  :focus-visible, .drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-  input[type=text] { font: 13px ui-monospace, monospace; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; }
-  summary { cursor: pointer; color: var(--dim); font-size: 13px; }
-  .drop { display: block; background: var(--panel); border: 1.5px dashed var(--line); border-radius: 10px; padding: 28px 16px; text-align: center; margin: 20px 0 12px; cursor: pointer; }
-  .drop:hover, .drop.over { border-color: var(--accent); }
-  .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: light-dark(#fff, #121212); color: light-dark(#000, #fff); }
+  main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 32px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  p { margin: 6px 0; }
+  a { color: inherit; }
+  button { font: inherit; font-size: 13px; padding: 2px 10px; cursor: pointer; }
+  input[type=text] { font: 13px ui-monospace, monospace; padding: 4px 6px; width: 100%; box-sizing: border-box; }
+  .drop { display: block; border: 1px dashed var(--dim); padding: 28px 16px; text-align: center; margin: 16px 0; cursor: pointer; }
+  .drop.over { border-style: solid; }
   .dim { color: var(--dim); font-size: 13px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
   ul { list-style: none; padding: 0; margin: 0; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 12px; overflow-wrap: anywhere; }
-  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-  .bar div { display: flex; gap: 8px; }
-  .counts { display: flex; flex-wrap: wrap; gap: 14px; font-weight: 600; }
-  .panel li { border-top: 1px solid var(--line); padding: 8px 0 0; margin-top: 8px; }
-  .panel details { margin-top: 8px; }
-  #messageSection { margin-top: 32px; }
-  .conversation { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  .msg { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 12px 16px; overflow-wrap: anywhere; }
-  .msg + .msg { border-top: 1px solid var(--line); }
-  .avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: #fff; }
-  .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-  .content { white-space: pre-wrap; margin: 2px 0; }
-  .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
-  .foot { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 12px; color: var(--dim); margin-top: 4px; }
-  .foot a { color: var(--dim); }
-  .gap { text-align: center; color: var(--dim); font-size: 12px; padding: 4px; background: var(--bg); border-block: 1px solid var(--line); }
-  .gap + .msg { border-top: 0; }
-  .thread { margin: 12px 0 0 24px; }
-  .att { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 6px 0; font-size: 13px; }
-  .att button { margin-top: 4px; }
-  .att img, .att canvas { max-width: 160px; max-height: 120px; margin: 6px 8px 0 0; vertical-align: top; border-radius: 4px; }
+  #files li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .keybox { border: 1px solid var(--line); padding: 10px 12px; margin: 16px 0; }
+  .notice { border-left: 3px solid var(--warn); padding-left: 10px; }
   [hidden] { display: none; }
+
+  /* Message slices, drawn like Discord's dark theme. */
+  .discord { color-scheme: dark; background: #313338; color: #dbdee1; border-radius: 8px; margin: 12px 0; padding-bottom: 16px;
+    font: 16px/1.375 "gg sans", "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; overflow-wrap: anywhere; text-align: left; }
+  .discord a { color: #00a8fc; text-decoration: none; }
+  .discord a:hover { text-decoration: underline; }
+  .channel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 12px 16px; border-bottom: 1px solid #26272b; box-shadow: 0 1px 2px rgb(0 0 0 / .2); border-radius: 8px 8px 0 0; color: #f2f3f5; font-weight: 600; }
+  .channel .hash { color: #80848e; font-size: 22px; font-weight: 400; line-height: 20px; }
+  .channel small { margin-left: auto; color: #949ba4; font-size: 12px; font-weight: 400; }
+  .msg { position: relative; padding: 2px 16px 2px 72px; min-height: 22px; }
+  .msg.first { margin-top: 17px; }
+  .msg:hover, .msg:focus-within { background: #2e3035; }
+  .msg:focus { outline: none; }
+  .avatar { position: absolute; left: 16px; top: 4px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; }
+  .msg.reply .avatar { top: 26px; }
+  .head { line-height: 22px; }
+  .name { color: #f2f3f5; font-weight: 500; margin-right: 4px; }
+  .time { color: #949ba4; font-size: 12px; margin-left: 4px; }
+  .gutter { position: absolute; left: 0; width: 64px; top: 3px; text-align: right; color: #949ba4; font-size: 11px; visibility: hidden; }
+  .msg:hover .gutter, .msg:focus-within .gutter { visibility: visible; }
+  .badge { background: #5865f2; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 10px; font-weight: 600; vertical-align: 2px; margin-right: 4px; }
+  .content { white-space: pre-wrap; }
+  .edited { color: #949ba4; font-size: 10px; margin-left: 4px; }
+  .note { color: #949ba4; font-size: 13px; }
+  .tools { position: absolute; right: 12px; top: -16px; display: none; gap: 2px; align-items: center; background: #313338; border: 1px solid #3f4147; border-radius: 8px; padding: 2px 4px; font-size: 12px; z-index: 1; max-width: calc(100% - 24px); }
+  .msg:hover .tools, .msg:focus-within .tools { display: flex; }
+  .tools span, .tools a, .tools button { padding: 3px 8px; }
+  .discord .tools a, .tools button { color: #b5bac1; font: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+  .tools button:hover, .discord .tools a:hover { background: #404249; color: #f2f3f5; text-decoration: none; }
+  .tools span { color: #949ba4; }
+  .replyline { position: relative; display: flex; align-items: center; gap: 4px; font-size: 14px; color: #b5bac1; white-space: nowrap; overflow: hidden; height: 20px; margin-bottom: 2px; }
+  .msg.reply::before { content: ""; position: absolute; left: 35px; top: 12px; width: 29px; height: 12px; border: solid #4e5058; border-width: 2px 0 0 2px; border-radius: 6px 0 0 0; }
+  .replyline .avatar { position: static; width: 16px; height: 16px; font-size: 9px; flex: none; }
+  .replyline b { color: #f2f3f5; font-weight: 500; }
+  .replyline span { overflow: hidden; text-overflow: ellipsis; }
+  .divider { display: flex; align-items: center; gap: 4px; margin: 24px 16px 8px; color: #949ba4; font-size: 12px; font-weight: 600; }
+  .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid #3f4147; }
+  .mention { background: rgb(88 101 242 / .3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; font-weight: 500; }
+  .stamp { background: #3f4147; border-radius: 3px; padding: 0 2px; }
+  .discord code { background: #2b2d31; border-radius: 3px; padding: 0 .2em; font: 14px Consolas, "gg mono", monospace; }
+  .discord pre { background: #2b2d31; border: 1px solid #1e1f22; border-radius: 4px; padding: 8px; margin: 6px 0 0; white-space: pre-wrap; }
+  .discord pre code { padding: 0; background: none; }
+  .discord blockquote { margin: 0; padding-left: 12px; border-left: 4px solid #4e5058; border-radius: 2px; }
+  .md-h1, .md-h2, .md-h3 { color: #f2f3f5; font-weight: 700; margin: 8px 0 4px; }
+  .md-h1 { font-size: 24px; } .md-h2 { font-size: 20px; } .md-h3 { font-size: 16px; }
+  .md-sub { color: #949ba4; font-size: 13px; }
+  .spoiler { background: #1e1f22; color: transparent; border-radius: 3px; cursor: pointer; }
+  .spoiler * { visibility: hidden; }
+  .spoiler.shown { background: #44464d; color: inherit; }
+  .spoiler.shown * { visibility: visible; }
+  .emoji { width: 22px; height: 22px; object-fit: contain; vertical-align: bottom; }
+  .forward { border-left: 4px solid #4e5058; border-radius: 2px; padding-left: 10px; margin-top: 2px; }
+  .embed { background: #2b2d31; border-left: 4px solid #1e1f22; border-radius: 4px; padding: 8px 16px 12px 12px; margin-top: 6px; max-width: 516px; font-size: 14px; white-space: pre-wrap; }
+  .embed .title { color: #f2f3f5; font-weight: 600; font-size: 16px; margin-top: 4px; }
+  .fields { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+  .fields div { flex: 1 1 100%; } .fields div.inline { flex-basis: 140px; }
+  .att { background: #2b2d31; border: 1px solid #232428; border-radius: 8px; padding: 10px 12px; margin-top: 6px; max-width: 432px; font-size: 13px; }
+  .att .file { color: #00a8fc; font-size: 16px; }
+  .att button { margin-top: 6px; color: #fff; background: #4e5058; border: 0; border-radius: 3px; padding: 3px 12px; }
+  .att img, .att canvas { max-width: 160px; max-height: 120px; margin: 6px 8px 0 0; vertical-align: top; border-radius: 4px; }
+  .discord summary { cursor: pointer; color: #949ba4; font-size: 12px; }
 </style>
 </head>
 <body>
 <main>
-<header>
-  <h1>Discord message verifier</h1>
-  <nav><a href="limitations/index.html">Limitations</a><a href="https://github.com/ravineclaw/DiscordProverBot">Source</a></nav>
-</header>
+<h1>Discord message verifier</h1>
+<p>Check that Discord really signed the message in a <code>.proof.json</code> file. Your files are not uploaded.</p>
+<p class="dim"><a href="limitations/index.html">What a proof does not show</a> · <a href="https://github.com/ravineclaw/DiscordProverBot">Source code</a></p>
 <noscript><p class="bad">This page needs JavaScript.</p></noscript>
 
-<label class="drop" id="drop">
-  <strong>Drop proof files here</strong><br>
-  <span class="dim">or click to choose. They stay in your browser.</span>
-  <input type="file" id="picker" multiple accept=".json,application/json">
+<label class="drop" id="drop">Drop proof files here, or click to choose
+  <input type="file" id="picker" multiple accept=".json,application/json" hidden>
 </label>
 
 <div id="keys"></div>
-<section id="fileSection" class="panel" hidden>
-  <div class="bar">
-    <span class="counts" id="counts"></span>
-    <div><button id="bundle" hidden>Combine into bundle</button><button id="clear">Clear</button></div>
-  </div>
-  <ul id="problems"></ul>
-  <details id="verifiedFiles"><summary>Verified files</summary><ul id="files"></ul></details>
+<section id="fileSection" hidden><h2>Files</h2><ul id="files"></ul>
+  <p><button id="bundle" hidden>Download as one file</button> <button id="clear">Clear all</button></p>
 </section>
-<section id="messageSection" hidden>
-  <h2>Messages</h2>
-  <p class="dim">Only proven messages are shown. There may be others in between.</p>
+<section id="messageSection" hidden><h2>Messages</h2>
+  <p class="notice">You are only seeing messages that have a proof. Others may be missing between them, so check the channel itself for context.</p>
   <div id="messages"></div>
 </section>
 </main>
@@ -209,23 +229,23 @@ async function verifyApp(appId) {
     signed.set(entry.body, prefix.length);
     const ok = await crypto.subtle.verify("Ed25519", cryptoKey, hexBytes(entry.proof.signature), signed);
     entry.status = ok ? "verified" : "failed";
-    entry.reason = ok ? "" : "Signature does not match Discord's key";
+    entry.reason = ok ? "" : "Signature does not match. The file was changed, or the key is wrong.";
   }
   render();
 }
 
 function keyBox(appId) {
   const key = keys.get(appId);
-  if (key.state !== "needed") {
-    const text = key.state === "loading" ? "Fetching the key from Discord…"
-      : key.source === "fetched" ? "Key fetched from Discord." : "Key pasted by you.";
-    const line = el("p", { className: "dim" }, `${text} Application ${appId} `);
+  if (key.state === "loading") return el("p", { className: "dim" }, "Getting the key from Discord…");
+  if (key.state === "ready") {
+    const source = key.source === "fetched" ? "fetched from Discord" : "pasted by you";
+    const line = el("p", { className: "dim" }, `Checked with the key for application ${appId}, ${source}. `);
     if (key.source === "pasted" && entries.some((e) => e.appId === appId && e.status === "failed")) {
       line.append(el("button", { onclick: () => { keys.set(appId, { state: "needed" }); session.set("key:" + appId, ""); render(); } }, "Paste a different key"));
     }
     return line;
   }
-  const box = el("div", { className: "panel" }, el("div", {}, "Application ", el("code", {}, appId)));
+  const box = el("div", { className: "keybox" }, el("strong", {}, "Discord's key is needed"), el("div", { className: "dim" }, `Application ${appId}`));
   const input = el("input", { type: "text", placeholder: "verify_key, or the whole page you copied" });
   const error = el("div", { className: "bad" });
   const use = () => {
@@ -234,10 +254,10 @@ function keyBox(appId) {
     setKey(appId, hex, "pasted");
   };
   input.onkeydown = (e) => { if (e.key === "Enter") use(); };
-  if (key.error) box.append(el("div", { className: "warn" }, `Could not fetch the key (${key.error}).`));
+  if (key.error) box.append(el("div", { className: "warn" }, `It could not be fetched automatically (${key.error}).`));
   box.append(
     el("p", {}, "Open ", el("a", { href: keyUrl(appId), target: "_blank", rel: "noreferrer" }, keyUrl(appId)),
-      " and paste the verify_key shown there. Do not paste a key someone sent you."),
+      ", copy the verify_key value and paste it here. Never use a key someone sent you."),
     input, el("p", {}, el("button", { onclick: use }, "Use key")), error);
   return box;
 }
@@ -253,12 +273,12 @@ function fileRow(entry) {
   const key = keys.get(entry.appId);
   const embedded = entry.proof?.key_at_proof_time;
   if (key?.hex && typeof embedded === "string" && embedded.toLowerCase() !== key.hex) {
-    row.append(el("div", { className: "warn" }, "The key stored in the file differs from Discord's key. The stored key is never used for the verdict."));
+    row.append(el("div", { className: "warn" }, "The key saved in this file is not Discord's key, so it was ignored."));
   }
   if (entry.status === "verified") {
     const runner = entry.interaction.member?.user ?? entry.interaction.user;
     row.append(el("div", { className: "dim" },
-      `Proof run by ${runner ? `${nameOf(runner)}, ID ${runner.id}` : "unknown"} on ${when(entry.proof.timestamp * 1000)}`));
+      `Saved by ${runner ? `${nameOf(runner)}, ID ${runner.id},` : "an unknown user"} on ${when(entry.proof.timestamp * 1000)}`));
   }
   return row;
 }
@@ -289,81 +309,206 @@ function collect() {
 }
 
 function copyButton(id) {
-  const button = el("button", { className: "quiet", title: `Copy user ID ${id}` }, "Copy user ID");
+  const button = el("button", { title: `Copy user ID ${id}` }, "Copy ID");
   button.onclick = async () => {
     try { await navigator.clipboard.writeText(id); button.textContent = "Copied"; }
     catch { button.textContent = id; return; } // no clipboard, show it for manual copying
-    setTimeout(() => (button.textContent = "Copy user ID"), 1500);
+    setTimeout(() => (button.textContent = "Copy ID"), 1500);
   };
   return button;
 }
 
-// Initial on a colour picked from the user ID. Avatars are not fetched.
+const displayName = (user) => user.global_name || user.username || "Unknown user";
+const clock = (ms) => new Date(ms).toLocaleTimeString(undefined, { timeStyle: "short" });
+const stamp = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+const day = (ms) => new Date(ms).toLocaleDateString(undefined, { dateStyle: "long" });
+
+// Avatars and custom emoji come from Discord's image server, named by what is in the signed body.
 function avatar(user) {
-  const node = el("div", { className: "avatar", ariaHidden: "true" }, [...(user.global_name || user.username || "?")][0].toUpperCase());
-  const hue = [...String(user.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0);
-  node.style.background = `hsl(${(hue * 137) % 360} 42% 45%)`;
+  const initial = () => {
+    const node = el("div", { className: "avatar", ariaHidden: "true" }, [...displayName(user)][0].toUpperCase());
+    const colors = ["#5865f2", "#757e8a", "#3ba55c", "#faa61a", "#ed4245", "#eb459f"];
+    node.style.background = colors[isId(user.id) ? Number((BigInt(user.id) >> 22n) % 6n) : 0];
+    return node;
+  };
+  if (!isId(user.id)) return initial();
+  const src = /^(a_)?[0-9a-f]{32}$/.test(user.avatar ?? "")
+    ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=80`
+    : `https://cdn.discordapp.com/embed/avatars/${(BigInt(user.id) >> 22n) % 6n}.png`;
+  const img = el("img", { className: "avatar", alt: "", referrerPolicy: "no-referrer", src });
+  img.onerror = () => img.replaceWith(initial());
+  return img;
+}
+
+/* ---------- Discord markdown, built from text nodes so nothing is read as HTML ---------- */
+
+const INLINE = new RegExp([
+  /\\([\\`*_~|>#<@:.\-])/,                 // 1 escaped character
+  /``([\s\S]+?)``|`([^`]+)`/,              // 2, 3 code
+  /\|\|([\s\S]+?)\|\|/,                    // 4 spoiler
+  /\*\*([\s\S]+?)\*\*(?!\*)/,              // 5 bold
+  /__([\s\S]+?)__(?!_)/,                   // 6 underline
+  /~~([\s\S]+?)~~/,                        // 7 strikethrough
+  /\*(?![\s*])([^*]+?)(?<!\s)\*/,          // 8 italic
+  /(?<!\w)_([^_]+?)_(?!\w)/,               // 9 italic
+  /<@!?(\d+)>/,                            // 10 user
+  /<@&(\d+)>/,                             // 11 role
+  /<#(\d+)>/,                              // 12 channel
+  /<a?:(\w+):(\d+)>/,                      // 13, 14 custom emoji
+  /<t:(\d{1,12})(?::[tTdDfFR])?>/,         // 15 timestamp
+  /(@everyone|@here)/,                     // 16
+  /(https?:\/\/[^\s<>]+[^\s<>.,:;"')\]])/, // 17 link
+].map((r) => r.source).join("|"), "g");
+
+function inline(text, mentions) {
+  const out = [];
+  let last = 0;
+  const wrap = (tag, inner, props = {}) => el(tag, props, ...inline(inner, mentions));
+  const mention = (label) => el("span", { className: "mention" }, label);
+  for (const m of text.matchAll(INLINE)) {
+    out.push(text.slice(last, m.index));
+    last = m.index + m[0].length;
+    if (m[1]) out.push(m[1]);
+    else if (m[2] || m[3]) out.push(el("code", {}, m[2] || m[3]));
+    else if (m[4]) {
+      const spoiler = wrap("span", m[4], { className: "spoiler", title: "Spoiler, click to show" });
+      spoiler.onclick = () => spoiler.classList.add("shown");
+      out.push(spoiler);
+    } else if (m[5]) out.push(wrap("strong", m[5]));
+    else if (m[6]) out.push(wrap("u", m[6]));
+    else if (m[7]) out.push(wrap("s", m[7]));
+    else if (m[8] || m[9]) out.push(wrap("em", m[8] || m[9]));
+    else if (m[10]) {
+      const user = mentions.find((u) => u.id === m[10]);
+      out.push(mention(`@${user ? displayName(user) : m[10]}`));
+    } else if (m[11]) out.push(mention(`@role ${m[11]}`));
+    else if (m[12]) out.push(mention(`#${m[12]}`));
+    else if (m[14]) {
+      const img = el("img", { className: "emoji", alt: `:${m[13]}:`, title: `:${m[13]}:`, referrerPolicy: "no-referrer", src: `https://cdn.discordapp.com/emojis/${m[14]}.webp?size=48` });
+      img.onerror = () => img.replaceWith(`:${m[13]}:`);
+      out.push(img);
+    } else if (m[15]) out.push(el("span", { className: "stamp" }, stamp(m[15] * 1000)));
+    else if (m[16]) out.push(mention(m[16]));
+    else out.push(el("a", { href: m[17], target: "_blank", rel: "noreferrer" }, m[17]));
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+// Code blocks first, then quotes and headings by line. Masked links stay as written, so the address shows.
+function markdown(text, mentions = []) {
+  const out = [];
+  text.split(/```(?:[\w+-]*\n)?([\s\S]*?)```/).forEach((part, i) => {
+    if (i % 2) return out.push(el("pre", {}, el("code", {}, part.replace(/\n$/, ""))));
+    const lines = part.replace(/^\n|\n$/g, "").split("\n");
+    let plain = [];
+    const flush = () => { if (plain.length) out.push(...inline(plain.join("\n"), mentions)); plain = []; };
+    for (let n = 0; n < lines.length; n++) {
+      const heading = lines[n].match(/^(#{1,3}|-#) +(.*)/);
+      if (lines[n].startsWith(">>> ")) {
+        flush();
+        out.push(el("blockquote", {}, ...inline([lines[n].slice(4), ...lines.slice(n + 1)].join("\n"), mentions)));
+        break;
+      } else if (lines[n].startsWith("> ")) {
+        flush();
+        const quoted = [lines[n].slice(2)];
+        while (lines[n + 1]?.startsWith("> ")) quoted.push(lines[++n].slice(2));
+        out.push(el("blockquote", {}, ...inline(quoted.join("\n"), mentions)));
+      } else if (heading) {
+        flush();
+        const level = heading[1] === "-#" ? "sub" : `h${heading[1].length}`;
+        out.push(el("div", { className: `md-${level}` }, ...inline(heading[2], mentions)));
+      } else plain.push(lines[n]);
+    }
+    flush();
+  });
+  return out;
+}
+
+/* ---------- one message ---------- */
+
+function embed(e, mentions) {
+  const node = el("div", { className: "embed" });
+  if (Number.isInteger(e.color)) node.style.borderLeftColor = `#${e.color.toString(16).padStart(6, "0")}`;
+  if (e.author?.name) node.append(el("div", {}, el("strong", {}, e.author.name)));
+  if (e.title) {
+    node.append(el("div", { className: "title" }, /^https?:\/\//.test(e.url)
+      ? el("a", { href: e.url, target: "_blank", rel: "noreferrer", title: e.url }, e.title) : e.title));
+  }
+  if (e.description) node.append(el("div", {}, ...markdown(e.description, mentions)));
+  if (e.fields?.length) {
+    node.append(el("div", { className: "fields" }, ...e.fields.map((f) =>
+      el("div", { className: f.inline ? "inline" : "" }, el("strong", {}, f.name), el("div", {}, ...markdown(String(f.value), mentions))))));
+  }
+  if (e.image || e.thumbnail || e.video) node.append(el("div", { className: "note" }, "Embed media is not shown."));
+  if (e.footer?.text) node.append(el("div", { className: "note" }, e.footer.text));
   return node;
 }
 
-function body(message) {
+function body(message, edited) {
   const parts = [];
-  if (message.content) parts.push(el("div", { className: "content" }, message.content));
+  const mentions = message.mentions ?? [];
+  const marker = edited && el("span", { className: "edited", title: stamp(Date.parse(edited)) }, "(edited)");
+  if (message.content) parts.push(el("div", { className: "content" }, ...markdown(message.content, mentions), marker));
   for (const a of message.attachments ?? []) parts.push(attachment(a));
+  for (const e of message.embeds ?? []) parts.push(embed(e, mentions));
+  if (!message.content && marker) parts.push(marker);
   const extra = [];
-  if (message.embeds?.length) extra.push(`${message.embeds.length} embed(s)`);
-  if (message.sticker_items?.length) extra.push(`${message.sticker_items.length} sticker(s)`);
+  if (message.sticker_items?.length) extra.push(message.sticker_items.length === 1 ? "a sticker" : "stickers");
   if (message.poll) extra.push("a poll");
   if (message.components?.length) extra.push("buttons or other components");
-  if (extra.length) parts.push(el("div", { className: "dim" }, `Also holds ${extra.join(", ")}, not shown here.`));
-  if (!parts.length) parts.push(el("div", { className: "dim" }, "No text content."));
+  if (extra.length) parts.push(el("div", { className: "note" }, `Also holds ${extra.join(", ")}, not shown here.`));
+  if (!parts.length) parts.push(el("div", { className: "note" }, "No text."));
   return parts;
 }
 
-function messageNode(record) {
-  const { message, proofs } = record.latest;
-  const snapshot = message.message_snapshots?.[0]?.message;
-  const tags = [
-    message.edited_timestamp && "edited",
-    message.webhook_id ? "webhook" : message.author.bot && "bot",
-    snapshot && "forwarded",
-  ].filter(Boolean);
+function replyLine(message) {
+  const quoted = message.referenced_message;
+  if (!quoted?.author) {
+    return el("div", { className: "replyline" }, el("span", {}, quoted === null ? "Original message was deleted" : "The message replied to is not in this proof"));
+  }
+  return el("div", { className: "replyline" }, avatar(quoted.author), el("b", {}, displayName(quoted.author)),
+    el("span", {}, quoted.content || "Attachment"));
+}
+
+function messageNode(record, grouped) {
+  const { message } = record.latest;
+  const { author } = message;
   const { interaction } = record;
+  const snapshot = message.message_snapshots?.[0]?.message;
+  const isReply = !snapshot && Boolean(message.message_reference?.message_id);
+  const sent = Date.parse(message.timestamp);
   const link = `https://discord.com/channels/${interaction.guild_id ?? "@me"}/${interaction.channel_id ?? message.channel_id}/${message.id}`;
 
-  const { author } = message;
-  const node = el("div", {},
-    el("div", { className: "meta" },
-      el("strong", {}, author.global_name || author.username),
-      author.global_name && el("span", { className: "dim" }, author.username),
-      ...tags.map((t) => el("span", { className: "tag" }, t)),
-      el("span", { className: "dim" }, when(Date.parse(message.timestamp)))));
-
-  if (message.edited_timestamp) {
-    node.append(el("div", { className: "dim" }, `Edited ${when(Date.parse(message.edited_timestamp))}`));
-  }
-  if (message.message_reference && !snapshot && message.message_reference.message_id) {
-    node.append(el("div", { className: "dim" }, `Reply to message ${message.message_reference.message_id}`));
-  }
-  if (snapshot) {
-    node.append(el("div", { className: "att" },
-      el("div", { className: "dim" }, `Forwarded by ${nameOf(message.author)}. The original author is not in the proof.`),
-      ...body(snapshot)));
-    if (message.content) node.append(el("div", { className: "content" }, message.content));
+  const node = el("div", { className: `msg${grouped ? "" : " first"}${isReply ? " reply" : ""}`, tabIndex: 0 });
+  if (isReply) node.append(replyLine(message));
+  if (grouped) {
+    node.append(el("span", { className: "gutter" }, clock(sent)));
   } else {
-    node.append(...body(message));
+    node.append(avatar(author), el("div", { className: "head" },
+      el("span", { className: "name", title: author.username }, displayName(author)),
+      message.webhook_id ? el("span", { className: "badge" }, "WEBHOOK") : author.bot && el("span", { className: "badge" }, "APP"),
+      el("span", { className: "time" }, stamp(sent))));
+  }
+
+  if (snapshot) {
+    node.append(el("div", { className: "forward" },
+      el("div", { className: "note" }, el("em", {}, "↪ Forwarded. The original author is not in the proof.")),
+      ...body(snapshot)));
+    if (message.content) node.append(...body({ content: message.content, mentions: message.mentions }, message.edited_timestamp));
+  } else {
+    node.append(...body(message, message.edited_timestamp));
   }
 
   if (record.history.length > 1) {
-    node.append(el("details", {}, el("summary", {}, `${record.history.length - 1} earlier version(s)`),
-      ...record.history.slice(0, -1).map((v) => el("div", { className: "att" },
-        el("div", { className: "dim" }, `As of ${when(v.proofs[0].proof.timestamp * 1000)}`), ...body(v.message)))));
+    node.append(el("details", {}, el("summary", {}, record.history.length === 2 ? "Earlier version" : `${record.history.length - 1} earlier versions`),
+      ...record.history.slice(0, -1).map((v) => el("div", { className: "forward" },
+        el("div", { className: "note" }, `As of ${stamp(v.proofs[0].proof.timestamp * 1000)}`), ...body(v.message)))));
   }
-  node.append(el("div", { className: "foot" },
-    el("a", { href: link, target: "_blank", rel: "noreferrer", title: `Message ${message.id}` }, "Open in Discord"),
-    copyButton(author.id),
-    proofs.length > 1 && el("span", {}, `${proofs.length} proofs`)));
-  return el("div", { className: "msg" }, avatar(author), node);
+  node.append(el("div", { className: "tools" },
+    el("span", {}, author.username), copyButton(author.id),
+    el("a", { href: link, target: "_blank", rel: "noreferrer", title: `Message ${message.id}` }, "Open in Discord")));
+  return node;
 }
 
 function gapText(ms) {
@@ -372,15 +517,22 @@ function gapText(ms) {
   return `${count} ${unit}${count === 1 ? "" : "s"} later`;
 }
 
+// Date lines and gap lines, with the same author's close messages grouped as Discord does.
 function conversation(records) {
   records.sort((a, b) => Date.parse(a.latest.message.timestamp) - Date.parse(b.latest.message.timestamp));
   const nodes = [];
   let previous;
   for (const record of records) {
-    const time = Date.parse(record.latest.message.timestamp);
-    if (previous !== undefined && time - previous > GAP_MS) nodes.push(el("div", { className: "gap" }, gapText(time - previous)));
-    nodes.push(messageNode(record));
-    previous = time;
+    const { message } = record.latest;
+    const time = Date.parse(message.timestamp);
+    const gap = previous ? time - previous.time : 0;
+    const newDay = !previous || day(time) !== day(previous.time);
+    const label = [newDay && day(time), gap > GAP_MS && gapText(gap)].filter(Boolean).join(", ");
+    if (label) nodes.push(el("div", { className: "divider" }, label));
+    const sender = `${message.author.id} ${displayName(message.author)}`;
+    const isReply = Boolean(message.message_reference);
+    nodes.push(messageNode(record, !label && !isReply && previous?.sender === sender));
+    previous = { time, sender };
   }
   return nodes;
 }
@@ -400,15 +552,17 @@ function renderMessages() {
     if (info?.name) target.name = info.name;
     target.records.push(record);
   }
-  const title = (kind, id, name) => (name ? `${name} (${kind.toLowerCase()} ${id})` : `${kind} ${id}`);
-  const list = (records) => records.length ? el("div", { className: "conversation" }, ...conversation(records)) : null;
+  const slice = (guildId, path, ids, records) => el("div", { className: "discord" },
+    el("div", { className: "channel" }, el("span", { className: "hash" }, guildId ? "#" : "@"), path, el("small", {}, ids)),
+    ...conversation(records));
   const out = [];
   for (const [guildId, channels] of servers) {
-    const server = guildId ? `Server ${guildId}` : "Direct messages";
+    const where = guildId ? `Server ${guildId}` : "Direct message";
     for (const [channelId, channel] of channels) {
-      out.push(el("div", {}, el("h3", {}, `${server} / ${title("Channel", channelId, channel.name)}`), list(channel.records)));
+      const name = channel.name || channelId;
+      if (channel.records.length) out.push(slice(guildId, name, `${where}, channel ${channelId}`, channel.records));
       for (const [threadId, thread] of channel.threads) {
-        out.push(el("div", { className: "thread" }, el("h3", {}, title("Thread", threadId, thread.name)), list(thread.records)));
+        out.push(slice(guildId, `${name} › ${thread.name || threadId}`, `${where}, thread ${threadId}`, thread.records));
       }
     }
   }
@@ -430,8 +584,9 @@ function attachment(a) {
     renderMessages();
   };
   const node = el("div", { className: "att" },
-    el("div", {}, `${a.filename} · ${a.content_type ?? "unknown type"}, ${a.size} bytes${dims}`),
-    el("div", {}, el("button", { onclick: () => input.click() }, "Compare a file"), input),
+    el("div", { className: "file" }, a.filename),
+    el("div", { className: "note" }, `${a.content_type ?? "unknown type"}, ${Number(a.size).toLocaleString()} bytes${dims}`),
+    el("div", {}, el("button", { onclick: () => input.click() }, "Compare with your copy"), input),
     result);
   node.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); };
   node.ondrop = async (e) => {
@@ -545,18 +700,9 @@ function thumbHashToRGBA(hash) {
 function render() {
   const apps = [...new Set(entries.map((e) => e.appId).filter((id) => keys.has(id)))];
   $("keys").replaceChildren(...apps.map(keyBox));
-  // Anything that failed, is waiting or has a warning stays in view. Clean files are folded away.
-  const rows = entries.map((entry) => ({ entry, row: fileRow(entry) }));
-  const clean = ({ entry, row }) => entry.status === "verified" && !row.querySelector(".warn");
-  $("files").replaceChildren(...rows.filter(clean).map((r) => r.row));
-  $("problems").replaceChildren(...rows.filter((r) => !clean(r)).map((r) => r.row));
-  $("verifiedFiles").hidden = !$("files").children.length;
-  const count = (status) => entries.filter((e) => e.status === status).length;
-  $("counts").replaceChildren(...[["verified", "ok"], ["failed", "bad"], ["waiting", "dim"]]
-    .filter(([status]) => count(status))
-    .map(([status, className]) => el("span", { className }, `${count(status)} ${status}`)));
+  $("files").replaceChildren(...entries.map(fileRow));
   $("fileSection").hidden = !entries.length;
-  $("bundle").hidden = count("verified") < 2;
+  $("bundle").hidden = entries.filter((e) => e.status === "verified").length < 2;
   renderMessages();
 }
 

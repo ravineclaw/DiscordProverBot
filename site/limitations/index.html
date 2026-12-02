@@ -3,39 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Limitations of Discord message proofs</title>
+<title>What a Discord message proof does not show</title>
 <style>
-  :root { color-scheme: light dark; --bg: light-dark(#f3f4f6, #16181c); --fg: light-dark(#1c1f24, #e6e8eb); --accent: light-dark(#2f5fd0, #86a8ff); }
+  :root { color-scheme: light dark; }
   :root[data-theme="light"] { color-scheme: light; }
   :root[data-theme="dark"] { color-scheme: dark; }
-  body { font: 15px/1.6 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--fg); }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: light-dark(#fff, #121212); color: light-dark(#000, #fff); }
+  main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
   h1 { font-size: 22px; margin: 0 0 4px; }
-  h2 { font-size: 16px; margin: 28px 0 8px; }
-  a { color: var(--accent); }
+  h2 { font-size: 17px; margin: 28px 0 8px; }
+  a { color: inherit; }
   li { margin-bottom: 6px; }
 </style>
 </head>
 <body>
 <main>
-<h1>Limitations</h1>
+<h1>What a proof does not show</h1>
 <p><a href="../index.html">Back to the verifier</a></p>
 
-<h2>What a proof shows</h2>
-<p>Discord signed the request that holds the message: its content, author and timestamps as Discord had them when the command was run, and attachment details such as filename and size.</p>
+<h2>What it does show</h2>
+<p>Discord signed the message as it was when someone ran the command. That covers the text, the author, the times and details of any attachment such as its name and size.</p>
 
-<h2>What it does not show</h2>
+<h2>What it leaves out</h2>
 <ul>
-  <li>Only proven messages are shown. Others may sit between them. Check the original channel for context.</li>
-  <li>A proof shows the message at the time the command was run, not what it said before an earlier edit or after a later one.</li>
-  <li>The contents of an attachment are not signed. Attachment hashes are not signed by Discord either.</li>
+  <li>Messages nobody saved a proof of. They may sit between the ones shown, so check the channel itself for context.</li>
+  <li>What a message said before an earlier edit, or after a later one.</li>
+  <li>What is inside an attachment. Discord does not sign the file itself or any hash of it.</li>
 </ul>
 
-<h2>Warnings</h2>
+<h2>Before you rely on or share a file</h2>
 <ul>
-  <li>Verification depends on Discord still serving the application's public key. If the application is deleted or banned, the key may no longer be available.</li>
-  <li>The proof file holds the whole signed request, including details about the person who ran the command. It cannot be redacted without breaking the signature.</li>
-  <li>The file holds an interaction token that works for 15 minutes. Do not share it before then.</li>
+  <li>Checking needs Discord to still publish the application's key. If the application is deleted or banned, the key may be gone.</li>
+  <li>The file includes details about the person who ran the command. Removing anything breaks the signature.</li>
+  <li>Wait 15 minutes before sharing a new file. Until then it holds a working access token.</li>
 </ul>
 </main>
 </body>

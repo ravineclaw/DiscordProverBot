@@ -42,7 +42,7 @@ The bot listens on `127.0.0.1` only, so put an HTTPS proxy in front of it. In th
 
 | Path | Contents |
 |---|---|
-| `site/` | Verifier page and limitations page |
+| `site/` | Verifier page and about page |
 | `bot/` | Interactions endpoint and DM logic |
 
 ## License

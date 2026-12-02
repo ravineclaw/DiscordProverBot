@@ -5,18 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Discord message verifier</title>
 <style>
-  :root { color-scheme: light dark; --line: light-dark(#d4d4d4, #3a3a3a); --dim: light-dark(#666, #999);
-    --ok: light-dark(#176b2c, #6cc57f); --bad: light-dark(#a3201b, #ff8a80); --warn: light-dark(#7a5200, #e0b354); }
+  :root { color-scheme: light dark; --line: light-dark(#d4d4d4, #3f4147); --dim: light-dark(#666, #949ba4);
+    --bg: light-dark(#fff, #1e1f22); --fg: light-dark(#111, #dbdee1); --field: light-dark(#fff, #2b2d31); --button: light-dark(#f0f0f0, #383a40);
+    --ok: light-dark(#176b2c, #57c27a); --bad: light-dark(#a3201b, #fa777c); --warn: light-dark(#7a5200, #d9a443); }
   :root[data-theme="light"] { color-scheme: light; }
   :root[data-theme="dark"] { color-scheme: dark; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: light-dark(#fff, #121212); color: light-dark(#000, #fff); }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--fg); }
   main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   h2 { font-size: 17px; margin: 32px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
   p { margin: 6px 0; }
   a { color: inherit; }
-  button { font: inherit; font-size: 13px; padding: 2px 10px; cursor: pointer; }
-  input[type=text] { font: 13px ui-monospace, monospace; padding: 4px 6px; width: 100%; box-sizing: border-box; }
+  button { font: inherit; font-size: 13px; padding: 3px 10px; cursor: pointer; color: inherit; background: var(--button); border: 1px solid var(--line); border-radius: 4px; }
+  input[type=text] { font: 13px ui-monospace, monospace; padding: 5px 8px; width: 100%; box-sizing: border-box; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
   .drop { display: block; border: 1px dashed var(--dim); padding: 28px 16px; text-align: center; margin: 16px 0; cursor: pointer; }
   .drop.over { border-style: solid; }
   .links { display: flex; gap: 16px; font-size: 13px; }
@@ -93,7 +94,7 @@
 <body>
 <main>
 <h1>Discord message verifier</h1>
-<p class="links"><a href="limitations/index.html">Limitations</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a></p>
+<p class="links"><a href="about/index.html">About</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a></p>
 <noscript><p class="bad">Needs JavaScript.</p></noscript>
 
 <label class="drop" id="drop">Drop .proof.json files here or click to choose

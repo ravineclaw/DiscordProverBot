@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About</title>
+<style>
+  :root { color-scheme: light dark; }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: light-dark(#fff, #1e1f22); color: light-dark(#111, #dbdee1); }
+  main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 8px; }
+  a { color: inherit; }
+  li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>About</h1>
+<p><a href="../index.html">Back</a></p>
+
+<h2>How it works</h2>
+<p>Discord signs every command it sends to a bot. When you run "Prove message", that signed data includes the message. The bot sends it to you as a file, and anyone can check the file with Discord's public key. They don't need to trust the bot or this site.</p>
+<p>The bot does not keep a copy.</p>
+
+<h2>Making a proof</h2>
+<ol>
+  <li>Right click a message, or hold it on mobile.</li>
+  <li>Choose Apps, then Prove message.</li>
+  <li>The bot sends you a .proof.json file by DM.</li>
+  <li>Drop the file on the <a href="../index.html">verifier</a>.</li>
+</ol>
+
+<h2>What is signed</h2>
+<p>The message text, author and times as they were when the command was run, and attachment details such as name and size.</p>
+
+<h2>Limitations</h2>
+<ul>
+  <li>Only proven messages are shown. Check the original channel for context.</li>
+  <li>Earlier and later edits are not shown unless they were proven too.</li>
+  <li>Attachment contents are not signed.</li>
+  <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
+  <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
+  <li>The file holds a token that works for 15 minutes. Don't share it before then.</li>
+</ul>
+
+<h2>Privacy</h2>
+<p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars and custom emoji.</p>
+</main>
+</body>
+</html>

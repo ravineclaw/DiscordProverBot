@@ -10,7 +10,7 @@ Discord signs every HTTP interaction request with Ed25519. When someone runs the
 
 The bot DMs the proof to the person who ran the command. It keeps a proof on disk only while waiting to send its file, then deletes it.
 
-Verifier: https://ravineclaw.github.io/DiscordProverBot/
+Verifier: https://prover.ravineclaw.dev/
 
 A GitHub Actions workflow publishes `site/` from `main` unchanged, so the live page is byte for byte the file in this repository. The about page shows how to check that.
 

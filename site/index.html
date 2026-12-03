@@ -1182,7 +1182,7 @@ themeLabel();
 
 // Compares this page with site/index.html at the latest commit that changed it. The about page explains how to check without trusting this.
 (async () => {
-  if (!location.hostname.endsWith("github.io")) return;
+  if (!["prover.ravineclaw.dev", "ravineclaw.github.io"].includes(location.hostname)) return;
   const repo = "ravineclaw/DiscordProverBot";
   const sha256 = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
   try {

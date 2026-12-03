@@ -49,7 +49,7 @@ export async function request(
   botToken?: string,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set("User-Agent", "DiscordBot (https://github.com/ravineclaw/DiscordProverBot, 0.1.0)");
+  headers.set("User-Agent", "DiscordBot (https://prover.ravineclaw.dev, 0.1.0)");
   if (botToken) headers.set("Authorization", `Bot ${botToken}`);
 
   for (let attempt = 0; ; attempt++) {
@@ -147,7 +147,7 @@ export function discordApi(botToken: string): DiscordApi {
 
     async tokenRejected(applicationId, token) {
       const response = await fetch(`${API}/webhooks/${applicationId}/${token}/messages/@original`, {
-        headers: { "User-Agent": "DiscordBot (https://github.com/ravineclaw/DiscordProverBot, 0.1.0)" },
+        headers: { "User-Agent": "DiscordBot (https://prover.ravineclaw.dev, 0.1.0)" },
         signal: AbortSignal.timeout(15_000),
       });
       if (response.status !== 401 && response.status !== 404) return false;

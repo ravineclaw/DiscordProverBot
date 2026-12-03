@@ -6,7 +6,7 @@ import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from 
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
 
-const VERIFIER_URL = "https://ravineclaw.github.io/DiscordProverBot/";
+const VERIFIER_URL = "https://prover.ravineclaw.dev/";
 
 const botToken = required("DISCORD_BOT_TOKEN");
 const application = await fetchApplication(botToken);

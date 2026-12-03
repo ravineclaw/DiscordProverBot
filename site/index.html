@@ -20,7 +20,9 @@
   input[type=text] { font: 13px ui-monospace, monospace; padding: 5px 8px; width: 100%; box-sizing: border-box; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
   .drop { display: block; border: 1px dashed var(--dim); padding: 28px 16px; text-align: center; margin: 16px 0; cursor: pointer; }
   .drop.over { border-style: solid; }
-  .links { display: flex; gap: 16px; font-size: 13px; }
+  .links { display: flex; gap: 16px; font-size: 13px; align-items: center; }
+  a.add { padding: 3px 10px; color: #fff; background: #5865f2; border-radius: 4px; text-decoration: none; }
+  a.add:hover { background: #4752c4; }
   .dim { color: var(--dim); font-size: 13px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
   ul { list-style: none; padding: 0; margin: 0; }
@@ -168,7 +170,7 @@
 <body>
 <main>
 <h1>Discord message verifier</h1>
-<p class="links"><a href="about/index.html">About</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a>
+<p class="links"><a class="add" href="https://discord.com/oauth2/authorize?client_id=1577902983516127256">Add to Discord</a> <a href="about/index.html">About</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a>
   <button id="theme" type="button"></button></p>
 <noscript><p class="bad">Needs JavaScript.</p></noscript>
 

@@ -21,15 +21,19 @@ Proven by Discord's signature:
 - The message as Discord held it when the command was run, including content, author and timestamps
 - Attachment details such as filename and size
 
+Signed by the bot's own key, not Discord's:
+
+- The SHA-256 hash of each attachment, up to 200 MB per message. The bot downloads each file when the command is run. The verifier accepts only the key built into `site/index.html` and ignores hashes signed by any other key
+
 Not proven:
 
 - That no other messages sit between the ones shown
 - What a message said before an earlier edit
-- The bytes of an attachment. The proof holds only the signed details. You can drop a file on the verifier to compare it with the signed size, type and dimensions. Proving the bytes with hardware is planned
+- The bytes of an attachment, by Discord. Only the bot's hash covers them, so it is as trustworthy as the bot and its key. The file itself is not in the proof. You can drop a file on the verifier to compare it with the signed size, type, dimensions and hash. Proving the bytes with hardware is planned
 
 ## Running the bot
 
-Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in. `PENDING_DIR` is optional. Then:
+Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in. `PENDING_DIR` and `ATTESTATION_KEY` are optional. Without `ATTESTATION_KEY` no hashes are signed. If you set your own, put its public key, printed at start, in `BOT_HASH_KEY` in `site/index.html`. Then:
 
 ```sh
 cd bot

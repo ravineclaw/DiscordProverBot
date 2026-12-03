@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { attestationKey, hashAttachments } from "./attest.ts";
 import { required } from "./config.ts";
 import { discordApi, fetchApplication } from "./discord.ts";
 import { fileStore } from "./pending.ts";
@@ -17,10 +18,19 @@ if (application.id !== required("DISCORD_APPLICATION_ID")) {
 const api = discordApi(botToken);
 const port = Number(process.env.PORT || 3000);
 
+// Optional. Without it, proofs hold only what Discord signed.
+const attestation = process.env.ATTESTATION_KEY ? attestationKey(process.env.ATTESTATION_KEY) : undefined;
+if (attestation) console.log(`Signing attachment hashes with key ${attestation.publicKeyHex}`);
+else console.log("ATTESTATION_KEY is not set, attachment hashes are not signed");
+
 const options: DeliverOptions = {
   verifierUrl: VERIFIER_URL,
   limits: new PendingLimits(),
   store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),
+  hashAttachments: attestation
+    ? (message, proof) =>
+        hashAttachments(message, proof.timestamp, Buffer.from(proof.body_b64, "base64"), attestation.privateKey)
+    : undefined,
 };
 
 const resumed = resumePending(api, options);

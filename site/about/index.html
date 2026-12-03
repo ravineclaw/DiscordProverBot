@@ -28,7 +28,7 @@
 
 <h2>How it works</h2>
 <p>Discord signs every command it sends to a bot. When you run "Prove message", that signed data includes the message. The bot sends it to you as a file, and anyone can check the file with Discord's public key. They don't need to trust the bot or this site.</p>
-<p>The file holds the signed details of each attachment, not the attachment itself. To check a file you have, drop it on the attachment in the verifier: it compares the size, type and dimensions with the signed details.</p>
+<p>The file holds the signed details of each attachment, not the attachment itself. The bot also downloads each attachment and signs its SHA-256 hash with its own key. To check a file you have, drop it on the attachment in the verifier: it compares the size, type and dimensions with Discord's details, and the bytes with the bot's hash.</p>
 
 <h2>Making a proof</h2>
 <ol>
@@ -39,13 +39,16 @@
 </ol>
 
 <h2>What is signed</h2>
-<p>The message text, author and times as they were when the command was run, and attachment details such as name and size.</p>
+<p>By Discord: the message text, author and times as they were when the command was run, and attachment details such as name and size.</p>
+<p>By the bot: the SHA-256 hash of each attachment it could download, up to 200 MB per message. The verifier only accepts this bot's key, which is written into the page. Hashes signed by any other key are ignored and only Discord's details are shown.</p>
 
 <h2>Limitations</h2>
 <ul>
   <li>Only proven messages are shown. Check the original channel for context.</li>
   <li>Earlier and later edits are not shown unless they were proven too.</li>
-  <li>Attachment contents are not signed. Proving them with hardware is planned.</li>
+  <li>Discord does not sign attachment contents. Their hashes are signed by the bot, so they are only as trustworthy as the bot and its key. Proving them with hardware is planned.</li>
+  <li>The hash shows the bytes the bot downloaded when the command was run. The file itself is not in the proof, so keep a copy if you need it.</li>
+  <li>Attachments the bot couldn't download, or past 200 MB per message, have no hash.</li>
   <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
   <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
   <li>The file holds a Discord token that stays valid for 15 minutes and can't be cancelled. Before sending the file, the bot uses up everything that token could post, so it can't be misused. If that fails, the file is held back until the token expires.</li>

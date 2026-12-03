@@ -1,3 +1,4 @@
+import type { AttachmentHashes } from "./attest.ts";
 import type { DiscordApi, ProofFile, Sent } from "./discord.ts";
 import { proofFileText, type Proof } from "./proof.ts";
 import { buildProofMessage, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
@@ -49,6 +50,8 @@ export interface DeliverOptions {
   wait?: (ms: number) => Promise<void>;
   /** Pause between the locking follow-ups, so each count can be read. */
   pause?: (ms: number) => Promise<void>;
+  /** Hashes the attachments and signs the hashes with the bot's key. Runs while the follow-ups are used up. */
+  hashAttachments?: (message: Message, proof: Proof) => Promise<AttachmentHashes | undefined>;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -122,8 +125,11 @@ async function post(
 ): Promise<void> {
   const { verifierUrl, store } = options;
   const { application_id: appId, token } = interaction;
+  const hashing = options.hashAttachments?.(message, proof).catch((error) => (logError(error), undefined));
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
   const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
+  const attachmentHashes = await hashing;
+  if (attachmentHashes) proof = { ...proof, attachment_hashes: attachmentHashes };
   const dmFile = instant ? fileOf(message, proof) : undefined;
   let delivered = false;
 

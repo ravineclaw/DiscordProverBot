@@ -52,7 +52,7 @@ const buttons = (m: OutgoingMessage) =>
 // refuses, so the token can't be used up and the proof waits. Follow-ups are kept apart in
 // followUps so the other call lists stay short.
 function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimit = Infinity) {
-  const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string }[] = [];
+  const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string; data?: string }[] = [];
   const followUps: string[] = [];
   const shown: string[] = [];
   let next = 0;
@@ -63,7 +63,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
       return "dm";
     },
     send: async (channel, message, file) => {
-      calls.push({ call: "send", channel, message, file: file?.name });
+      calls.push({ call: "send", channel, message, file: file?.name, data: file?.data });
       const id = `m${next++}`;
       return { id, fileUrl: file ? `https://cdn.test/${id}` : undefined };
     },
@@ -243,6 +243,25 @@ test("once the token's follow-ups are used up, the file is sent at once", async 
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "edit m0", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
+});
+
+test("attachment hashes signed by the bot go into the proof file", async () => {
+  const { api, calls, options } = recordingApi(false, [], 2);
+  const hashes = { statement_b64: "c3RhdGVtZW50", signature: "ab" };
+  const seen: string[] = [];
+  await deliverProof(api, request, {
+    ...options(),
+    hashAttachments: async (m, p) => (seen.push(`${m.id} ${p.timestamp}`), hashes),
+  });
+  assert.deepEqual(seen, ["9 1800000000"]);
+  assert.deepEqual(JSON.parse(calls[1]!.data!), { ...request.proof, attachment_hashes: hashes });
+});
+
+test("the proof is still sent if hashing fails", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { api, calls, options } = recordingApi(false, [], 2);
+  await deliverProof(api, request, { ...options(), hashAttachments: async () => { throw new Error("down"); } });
+  assert.deepEqual(JSON.parse(calls[1]!.data!), request.proof);
 });
 
 test("a waiting proof is kept on disk and removed once finished", async () => {

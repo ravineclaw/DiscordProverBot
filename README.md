@@ -44,7 +44,7 @@ The bot listens on `127.0.0.1` only, so put an HTTPS proxy in front of it. In th
 
 | Path | Contents |
 |---|---|
-| `site/` | Verifier page and about page. Published to GitHub Pages from the `gh-pages` branch with `git subtree push --prefix site origin gh-pages` |
+| `docs/` | Verifier page and about page, served by GitHub Pages from `main` |
 | `bot/` | Interactions endpoint and DM logic |
 
 ## License

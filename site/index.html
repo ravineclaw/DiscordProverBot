@@ -924,8 +924,11 @@ function jumpTo(id) {
   target.classList.add("flash");
 }
 
+const provenById = new Map(); // message ID -> latest proven version, for replies whose quote Discord left out
+
 function replyLine(message, owner) {
-  const quoted = message.referenced_message;
+  const ref = message.message_reference?.message_id;
+  const quoted = message.referenced_message?.author ? message.referenced_message : provenById.get(ref) ?? message.referenced_message;
   if (!quoted?.author) {
     return el("div", { className: "replyline" }, el("span", {}, quoted === null ? "Original message was deleted" : "Original message not included"));
   }
@@ -1094,8 +1097,11 @@ function renderMessages() {
   for (const e of entries) if (e.status === "verified") for (const a of allAttachments(e.message)) loadFromDiscord(a);
   // server -> top level channel -> { own messages, threads }
   const servers = new Map();
+  const records = collect();
+  provenById.clear();
+  for (const r of records) provenById.set(r.latest.message.id, r.latest.message);
   const slot = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
-  for (const record of collect()) {
+  for (const record of records) {
     const { interaction, latest } = record;
     const channelId = interaction.channel_id ?? latest.message.channel_id;
     const info = interaction.channel;

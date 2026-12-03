@@ -1030,7 +1030,7 @@ function renderMessages() {
 
 /* ---------- attachments ---------- */
 
-const dropped = new Map(); // attachment ID -> result node for a file the user chose
+const dropped = new Map(); // attachment ID -> { result, image, exact } for a file the user chose
 const botHashes = new Map(); // attachment ID -> { sha256, at } from a verified proof
 function bytesText(n) {
   const units = ["bytes", "KB", "MB", "GB"];
@@ -1066,15 +1066,20 @@ function fileCard(a) {
 }
 
 function attachment(a) {
-  const result = dropped.get(a.id);
+  const { result, image, exact } = dropped.get(a.id) ?? {};
   const input = el("input", { type: "file", hidden: true });
   input.onchange = async () => {
     if (!input.files[0]) return;
     dropped.set(a.id, await compare(a, input.files[0]));
     renderMessages();
   };
-  // The file itself isn't in the proof. Images show the blurred preview from the signed data.
-  const main = a.placeholder && a.width && a.height ? placeholder(a) : null;
+  // The file itself isn't in the proof. Images show the blurred preview from the signed data,
+  // until a file with the bytes the bot hashed is chosen, which then takes its place.
+  let main = a.placeholder && a.width && a.height ? placeholder(a) : null;
+  if (exact && image) {
+    const shown = el("img", { className: "media", alt: a.filename, src: image.src, onclick: () => open(image.src, "_blank") });
+    main = tipped(a.width && a.height ? fitted(shown, a.width, a.height) : shown, "Your file, same bytes the bot downloaded");
+  }
   const node = el("div", { className: "att" }, main ?? fileCard(a),
     el("div", { className: "vnote" },
       main && el("div", {}, `${a.filename}, ${bytesText(a.size)}`),
@@ -1101,19 +1106,20 @@ async function compare(a, file) {
     img.src = url;
   });
   const row = (label, signed, actual) => el("div", { className: signed === actual ? "ok" : "bad" },
-    signed === actual ? `${label} matches` : `${label} differs (signed ${signed}, yours ${actual})`);
+    signed === actual ? `${label} match${label.endsWith("s") ? "" : "es"}` : `${label} differ${label.endsWith("s") ? "" : "s"} (signed ${signed}, yours ${actual})`);
   const result = el("div", {}, row("Size", a.size, file.size));
   if (a.content_type) result.append(row("Type", a.content_type.split(";")[0], file.type));
   if (a.width && a.height) result.append(row("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image"));
   const hash = botHashes.get(a.id);
+  const exact = Boolean(hash) && (await sha256Hex(await file.arrayBuffer())) === hash.sha256;
   if (hash) {
-    const same = (await sha256Hex(await file.arrayBuffer())) === hash.sha256;
-    result.append(el("div", { className: same ? "ok" : "bad" },
-      same ? `Same bytes the bot downloaded ${when(hash.at * 1000)}` : "Not the file the bot downloaded"));
+    result.append(el("div", { className: exact ? "ok" : "bad" },
+      exact ? `Same bytes the bot downloaded ${when(hash.at * 1000)}` : "Not the file the bot downloaded"));
   }
-  if (image) result.append(image);
+  // A matching image replaces the preview, so it isn't repeated here.
+  if (image && !exact) result.append(image);
   if (!hash) result.append(el("div", { className: "warn" }, "Fine details not cryptographically verified"));
-  return result;
+  return { result, image, exact };
 }
 
 // ThumbHash decoder, after https://github.com/evanw/thumbhash (MIT, Evan Wallace).

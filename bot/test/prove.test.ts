@@ -189,20 +189,20 @@ test("the message sits on its own card with avatar, name and times", () => {
   assert.equal(m.v2, true);
   assert.equal(card(m).type, 17);
   const sent = Date.parse(message.timestamp) / 1000;
-  assert.equal(cardText(m), `**some\\_one**\n-# <t:${sent}:f> · edited <t:${sent + 300}:R>\nhello`);
+  assert.equal(cardText(m), `<@7>\n-# @some\\_one · <t:${sent}:f> · edited <t:${sent + 300}:R>\nhello`);
   assert.match(parts(m).find((p) => p.type === 11)!.media!.url, /embed\/avatars\/\d\.png$/);
   assert.match(allText(m), /Proven <t:1800000000:f>/);
   assert.equal(fileOf(m), "attachment://message-9.proof.json");
   assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
 });
 
-test("no handle, ID or app tag, and webhooks and forwards are marked", () => {
+test("the author is a mention with their @username, and webhooks and forwards are marked", () => {
   const named = { ...message, author: { id: "7", username: "bob", global_name: "Bob", avatar: "a".repeat(32), bot: true } };
   const text = cardText(buildProofMessage(interaction, named, 0, "x"));
-  assert.match(text, /^\*\*Bob\*\*\n/);
-  assert.doesNotMatch(text, /@bob|`7`|app/i);
+  assert.match(text, /^<@7>\n-# @bob · /);
+  assert.doesNotMatch(text, /`7`|app/i);
   assert.match(parts(buildProofMessage(interaction, named, 0, "x")).find((p) => p.type === 11)!.media!.url, /avatars\/7\/a{32}\.png/);
-  assert.match(cardText(buildProofMessage(interaction, { ...named, webhook_id: "1" }, 0, "x")), /^\*\*Bob\*\* · Webhook/);
+  assert.match(cardText(buildProofMessage(interaction, { ...named, webhook_id: "1" }, 0, "x")), /^\*\*bob\*\* · Webhook\n/);
   const forward = { ...message, content: "", message_snapshots: [{ message: { content: "original" } }] };
   assert.match(cardText(buildProofMessage(interaction, forward, 0, "x")), /-# ↪ Forwarded\noriginal$/);
   assert.match(buttons(buildProofMessage({ ...interaction, guild_id: undefined }, message, 0, "x"))[1]!, /channels\/@me\/3\/9$/);

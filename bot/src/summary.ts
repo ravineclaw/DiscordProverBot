@@ -55,15 +55,18 @@ const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content
 /** The proven message on its own card, drawn close to how Discord shows it. */
 function messageCard(message: Message, attachments: Attachment[]) {
   const { author } = message;
-  const name = escapeMarkdown(author.global_name ?? author.username);
-  const kind = message.webhook_id ? " · Webhook" : "";
   const times = [`<t:${seconds(message.timestamp)}:f>`];
   if (message.edited_timestamp) times.push(`edited <t:${seconds(message.edited_timestamp)}:R>`);
+  // A mention shows the name and opens the profile, where the ID can be copied. It pings
+  // nobody because allowed_mentions is empty. Webhooks are not users, so they get a plain name.
+  const header = message.webhook_id
+    ? `**${escapeMarkdown(author.username)}** · Webhook\n-# ${times.join(" · ")}`
+    : `<@${author.id}>\n-# @${escapeMarkdown(author.username)} · ${times.join(" · ")}`;
 
   const parts: unknown[] = [
     {
       type: SECTION,
-      components: [text(`**${name}**${kind}\n-# ${times.join(" · ")}`)],
+      components: [text(header)],
       accessory: { type: THUMBNAIL, media: { url: avatarUrl(author) } },
     },
     { type: SEPARATOR, divider: true, spacing: 1 },

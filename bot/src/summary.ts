@@ -94,8 +94,8 @@ function details(signedAt: number, { saved, skipped }: SaveResult, log?: { invok
     lines.push(line);
   }
   if (log) {
-    const who = escapeMarkdown(log.invoker.global_name ?? log.invoker.username);
-    lines.push(`Run by ${who}${log.delivered ? "" : ". Their DM failed"}`);
+    // Admins only see this channel. A mention cannot be faked, unlike a display name, and pings nobody.
+    lines.push(`Run by <@${log.invoker.id}>${log.delivered ? "" : ". Their DM failed"}`);
   }
   return lines.map((line) => `-# ${line}`).join("\n");
 }

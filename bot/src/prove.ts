@@ -144,7 +144,20 @@ async function post(
   if (!dead) console.error(`Interaction ${interaction.id}: token still accepted, file not sent`);
 
   for (const { channel, id, log } of posted) {
-    await api.edit(channel, id, build(dead ? "sent" : "failed", log), dead ? file : undefined).catch(logError);
+    const final = build(dead ? "sent" : "failed", log);
+    const attached = dead ? file : undefined;
+    // Edits don't notify. In the DM the finished proof is sent as a new message and the
+    // waiting one deleted, so the user gets one notification and one message is left.
+    if (!log) {
+      try {
+        await api.send(channel, final, attached);
+        await api.delete(channel, id).catch(logError);
+        continue;
+      } catch (error) {
+        logError(error);
+      }
+    }
+    await api.edit(channel, id, final, attached).catch(logError);
   }
 }
 

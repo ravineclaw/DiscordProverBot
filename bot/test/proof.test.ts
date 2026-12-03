@@ -88,6 +88,7 @@ test("the DM file holds the saved attachments and the summary names skipped ones
     edit: async (_c, _id, message, f) => void sent.push({ text: JSON.stringify(message.components), data: f?.data }),
     editReply: async () => {},
     deleteReply: async () => {},
+    delete: async () => {},
     tokenRejected: async () => true,
   };
   const message: Message = {

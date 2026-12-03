@@ -27,6 +27,7 @@ export interface DiscordApi {
   edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile): Promise<void>;
   editReply(applicationId: string, token: string, content: string): Promise<void>;
   deleteReply(applicationId: string, token: string): Promise<void>;
+  delete(channelId: string, messageId: string): Promise<void>;
   /** True only when Discord rejects the interaction token, so it can no longer be used. */
   tokenRejected(applicationId: string, token: string): Promise<boolean>;
 }
@@ -102,6 +103,10 @@ export function discordApi(botToken: string): DiscordApi {
 
     async editReply(applicationId, token, content) {
       await request(`/webhooks/${applicationId}/${token}/messages/@original`, json("PATCH", { content }));
+    },
+
+    async delete(channelId, messageId) {
+      await request(`/channels/${channelId}/messages/${messageId}`, { method: "DELETE" }, botToken);
     },
 
     async deleteReply(applicationId, token) {

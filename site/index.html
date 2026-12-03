@@ -172,6 +172,11 @@
   .dtoast { position: fixed; z-index: 102; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 16px; border-radius: 4px; background: var(--d-float); color: var(--d-text); box-shadow: 0 0 0 1px var(--d-edge), 0 8px 16px rgb(0 0 0 / .24); font-size: 14px; font-weight: 500; }
   #theme { margin-left: auto; }
   #files .remove { float: right; margin-left: 8px; }
+  #files .atts { margin: 6px 0 2px; }
+  #files .atts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 0; border: 0; }
+  #files .atts .ic svg { width: 16px; height: 16px; color: var(--dim); }
+  #files .atts .aname { font-size: 14px; }
+  #files .atts .tags { margin: 0; }
   footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); }
 </style>
 <script>
@@ -186,8 +191,8 @@
   <button id="theme" type="button"></button></p>
 <noscript><p class="bad">Needs JavaScript.</p></noscript>
 
-<label class="drop" id="drop">Drop .proof.json files here or click to choose
-  <input type="file" id="picker" multiple accept=".json,application/json" hidden>
+<label class="drop" id="drop">Drop proof files and attachments here or click to choose
+  <input type="file" id="picker" multiple hidden>
 </label>
 
 <div id="keys"></div>
@@ -254,8 +259,14 @@ function parseProof(file, proof) {
   return entry;
 }
 
+const loose = []; // files dropped on the page that aren't proofs: { file, state, sha }
+
 async function addFiles(list) {
   for (const file of list) {
+    if (!/\.json$/i.test(file.name) && !/json/.test(file.type)) {
+      loose.push({ file, state: "waiting" });
+      continue;
+    }
     let proofs;
     try {
       const json = JSON.parse(await file.text());
@@ -272,6 +283,30 @@ async function addFiles(list) {
   }
   render();
   for (const appId of new Set(entries.filter((e) => e.status === "waiting").map((e) => e.appId))) loadKey(appId);
+  matchLoose();
+}
+
+// Finds the attachment each dropped file belongs to: same bytes as a bot hash, then same name, then same size.
+async function matchLoose() {
+  refreshHashes();
+  const attachments = new Map();
+  for (const e of entries) if (e.status === "verified") for (const a of allAttachments(e.message)) attachments.set(a.id, a);
+  if (!attachments.size) return;
+  const all = [...attachments.values()];
+  let changed = false;
+  for (const item of loose.filter((i) => i.state !== "matched")) {
+    item.sha ??= await sha256Hex(await item.file.arrayBuffer());
+    const a = all.find((c) => botHashes.get(c.id)?.sha256 === item.sha)
+      ?? all.find((c) => c.filename === item.file.name)
+      ?? all.find((c) => c.size === item.file.size && !botHashes.has(c.id));
+    if (a) {
+      dropped.set(a.id, await compare(a, item.file));
+      item.state = "matched";
+    } else item.state = "none";
+    changed = true;
+  }
+  for (let i = loose.length - 1; i >= 0; i--) if (loose[i].state === "matched") loose.splice(i, 1);
+  if (changed) render();
 }
 
 /* ---------- keys: only ever from Discord ---------- */
@@ -326,6 +361,7 @@ async function verifyApp(appId) {
     if (ok) await checkHashes(entry, signed);
   }
   render();
+  matchLoose();
 }
 
 const sha256Hex = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
@@ -406,8 +442,26 @@ function fileRow(entry) {
     const runner = entry.interaction.member?.user ?? entry.interaction.user;
     row.append(el("div", { className: "dim" },
       `By ${runner ? `${runner.username} (${runner.id})` : "unknown"}, ${when(entry.proof.timestamp * 1000)}`));
+    const attachments = allAttachments(entry.message);
+    if (attachments.length) {
+      row.append(el("ul", { className: "atts" }, ...attachments.map((a) => {
+        const check = dropped.get(a.id);
+        const status = tagRow(a, check, botHashes.get(a.id));
+        if (!check) status.append(el("span", { className: "dim" }, "Not checked"));
+        return el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), status);
+      })));
+    }
   }
   return row;
+}
+
+function looseRow(item) {
+  return el("li", {},
+    el("button", { className: "remove", type: "button", ariaLabel: `Remove ${item.file.name}`,
+      onclick: () => { loose.splice(loose.indexOf(item), 1); render(); } }, "Remove"),
+    el("strong", { className: item.state === "none" ? "bad" : "dim" }, item.state === "none" ? "No match" : "Waiting for a proof"),
+    " ", item.file.name,
+    item.state === "none" && el("div", { className: "dim" }, "No attachment in these proofs matches this file"));
 }
 
 /* ---------- conversation ---------- */
@@ -918,10 +972,14 @@ function messageNode(record, grouped) {
   const items = (e) => {
     const selected = getSelection().toString();
     const anchor = e?.target.closest?.("a[href^='http']");
+    const attId = e?.target.closest?.(".att")?.dataset.att;
+    const held = attId && dropped.get(attId);
+    const heldName = held && allAttachments(message).concat(snapshot?.attachments ?? []).find((x) => x.id === attId)?.filename;
     return [
       selected && node.contains(getSelection().anchorNode) && { label: "Copy", icon: "copy", action: () => copy(selected) },
       anchor && { label: "Copy Link", icon: "link", action: () => copy(anchor.href) },
       anchor && { label: "Open Link", icon: "open", action: () => open(anchor.href, "_blank", "noopener,noreferrer") },
+      held && { label: held.image ? "Download Image" : "Download File", icon: "download", action: () => save(held.file, heldName || "attachment") },
       "-",
       text && { label: "Copy Text", icon: "copy", action: () => copy(text) },
       { label: "Copy Message Link", icon: "link", action: () => copy(link) },
@@ -1015,9 +1073,13 @@ function channelHeader({ guildId, channelId, threadId, parent, name, info }) {
 
 const slice = (where, records) => el("div", { className: "discord" }, channelHeader(where), ...conversation(records));
 
-function renderMessages() {
+function refreshHashes() {
   botHashes.clear();
   for (const e of entries) if (e.status === "verified" && e.hashes) for (const [id, h] of e.hashes) botHashes.set(id, h);
+}
+
+function renderMessages() {
+  refreshHashes();
   for (const e of entries) if (e.status === "verified") for (const a of allAttachments(e.message)) loadFromDiscord(a);
   // server -> top level channel -> { own messages, threads }
   const servers = new Map();
@@ -1122,11 +1184,13 @@ function attachment(a) {
       el("div", { className: "meta" },
         el("div", { className: "fname" }, a.filename),
         el("div", { className: "fsize" }, check?.fromDiscord ? `${bytesText(a.size)}, loaded from Discord` : bytesText(a.size))),
+      check && tipped(el("button", { className: "compare", type: "button", ariaLabel: "Download", onclick: () => save(check.file, a.filename) }, icon("download")), "Download"),
       tipped(el("button", { className: "compare", type: "button", ariaLabel: "Compare a file", onclick: () => input.click() }, icon("upload")), "Compare a file"),
       input),
     tags(a, check, hash));
 
   const node = el("div", { className: "att" }, main, card);
+  node.dataset.att = a.id;
   node.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); card.classList.add("over"); };
   node.ondragleave = () => card.classList.remove("over");
   node.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); card.classList.remove("over"); pick(e.dataTransfer.files[0]); };
@@ -1134,27 +1198,30 @@ function attachment(a) {
 }
 
 // One tag for Discord's signed details and one for the bot's signed hash.
-function tags(a, check, hash) {
+function tagRow(a, check, hash) {
   const tag = (kind, name, text, tip) => tipped(el("span", { className: `tag ${kind}` }, icon(name), text), tip);
   const row = el("div", { className: "tags" });
   if (!check) {
-    if (hash) row.append(tag("", "shield", "Bot hash", `SHA-256 signed by the bot
-${hash.sha256}`));
-    return row.children.length ? row : null;
+    if (hash) row.append(tag("", "shield", "Hash signed by the bot", `SHA-256\n${hash.sha256}`));
+    return row;
   }
-  const { exact, image, differences, fromDiscord } = check;
   const signed = ["size", a.content_type && "type", a.width && a.height && "dimensions"].filter(Boolean);
   const list = signed.length > 1 ? `${signed.slice(0, -1).join(", ")} and ${signed.at(-1)}` : signed[0];
-  row.append(differences.length
-    ? tag("bad", "cross", "Discord details differ", differences.join("\n"))
-    : tag("ok", "check", "Discord details match", `Same ${list} as Discord signed`));
-  if (!hash) row.append(tag("", "minus", "No bot hash", "This proof has no hash from the bot, so the bytes aren't checked"));
-  else if (exact) row.append(tag("ok", "check", "Bot hash matches", `Same bytes the bot downloaded ${when(hash.at * 1000)}
-${hash.sha256}`));
-  else row.append(tag("bad", "cross", "Bot hash differs", "Not the bytes the bot downloaded"));
+  row.append(check.differences.length
+    ? tag("bad", "cross", "Differs from Discord's signed details", check.differences.join("\n"))
+    : tag("ok", "check", "Matches Discord's signed details", `Same ${list} as Discord signed`));
+  if (!hash) row.append(tag("", "minus", "No hash from the bot", "The bytes can't be checked without it"));
+  else if (check.exact) row.append(tag("ok", "check", "Matches the bot's signed hash", `Same bytes the bot downloaded ${when(hash.at * 1000)}\n${hash.sha256}`));
+  else row.append(tag("bad", "cross", "Differs from the bot's signed hash", "Not the bytes the bot downloaded"));
+  return row;
+}
+
+function tags(a, check, hash) {
+  const row = tagRow(a, check, hash);
+  if (!check) return row.children.length ? row : null;
   const out = el("div", {}, row);
-  if (differences.length) out.append(el("ul", { className: "vdiff" }, ...differences.map((d) => el("li", {}, d))));
-  if (image && !exact && !fromDiscord) out.append(el("img", { className: "vthumb", alt: "Your file", src: image.src }));
+  if (check.differences.length) out.append(el("ul", { className: "vdiff" }, ...check.differences.map((d) => el("li", {}, d))));
+  if (check.image && !check.exact && !check.fromDiscord) out.append(el("img", { className: "vthumb", alt: "Your file", src: check.image.src }));
   return out;
 }
 
@@ -1174,7 +1241,7 @@ async function compare(a, file, fromDiscord = false) {
   if (a.size !== file.size && !differences.length) differences.push(`Size: signed ${a.size} bytes, yours ${file.size} bytes`);
   const hash = botHashes.get(a.id);
   const exact = Boolean(hash) && (await sha256Hex(await file.arrayBuffer())) === hash.sha256;
-  return { image, exact, differences, fromDiscord };
+  return { image, exact, differences, fromDiscord, file };
 }
 
 // ThumbHash decoder, after https://github.com/evanw/thumbhash (MIT, Evan Wallace).
@@ -1252,8 +1319,8 @@ function thumbHashToRGBA(hash) {
 function render() {
   const apps = [...new Set(entries.map((e) => e.appId).filter((id) => keys.has(id)))];
   $("keys").replaceChildren(...apps.map(keyBox));
-  $("files").replaceChildren(...entries.map(fileRow));
-  $("fileSection").hidden = !entries.length;
+  $("files").replaceChildren(...entries.map(fileRow), ...loose.map(looseRow));
+  $("fileSection").hidden = !entries.length && !loose.length;
   $("bundle").hidden = entries.filter((e) => e.status === "verified").length < 2;
   renderMessages();
 }
@@ -1267,7 +1334,7 @@ addEventListener("drop", (e) => {
   $("drop").classList.remove("over");
   addFiles([...e.dataTransfer.files]);
 });
-$("clear").onclick = () => { entries.length = 0; dropped.clear(); fetched.clear(); keys.clear(); render(); };
+$("clear").onclick = () => { entries.length = 0; loose.length = 0; dropped.clear(); fetched.clear(); keys.clear(); render(); };
 $("bundle").onclick = () => {
   const proofs = entries.filter((e) => e.status === "verified").map((e) => e.proof);
   save(new Blob([JSON.stringify({ v: 1, proofs }, null, 2)], { type: "application/json" }), "bundle.proof.json");

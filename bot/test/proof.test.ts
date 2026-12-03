@@ -101,6 +101,7 @@ test("the DM file holds the saved attachments and the summary names skipped ones
   await deliverProof(api, download, request, { verifierUrl: "https://example.test/", wait: async () => {} });
   const last = sent.at(-1)!;
   assert.match(last.text, /1 of 2 attachments saved. Not saved: b.bin/);
-  assert.ok(last.text.includes("Not saved: b.bin \\(download failed\\)"));
+  // The text is inside JSON here, so each backslash is doubled.
+  assert.ok(last.text.includes("Not saved: b.bin \\\\(download failed\\\\)"));
   assert.deepEqual(JSON.parse(last.data!).attachments.map((s: { id: string }) => s.id), ["a"]);
 });

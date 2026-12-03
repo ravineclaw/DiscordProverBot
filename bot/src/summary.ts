@@ -49,7 +49,12 @@ function description(message: Message): string | undefined {
 const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content_type ?? "");
 
 /** The proven message, drawn like a quoted Discord message. */
-function messageEmbed(message: Message, attachments: Attachment[], log?: { invoker: User; delivered: boolean }) {
+function messageEmbed(
+  message: Message,
+  attachments: Attachment[],
+  log: { invoker: User; delivered: boolean } | undefined,
+  proof: { name: string; value: string; inline: boolean },
+) {
   const { author } = message;
   // A display name could imitate someone else's handle, so it can't contain @. The real
   // @username follows it, and the name links to the profile by ID.
@@ -92,29 +97,31 @@ function messageEmbed(message: Message, attachments: Attachment[], log?: { invok
     const dm = log.delivered ? "" : "\n-# Their DM failed";
     fields.push({ name: "Proved by", value: `<@${log.invoker.id}> @${escapeMarkdown(log.invoker.username)}${dm}`, inline: true });
   }
-  if (fields.length) embed.fields = fields;
+  fields.push(proof);
+  embed.fields = fields;
   return embed;
 }
 
-function statusLine(
+/** The proof's own details, last in the embed so they stay apart from the message. */
+function proofField(
   signedAt: number,
   { saved, skipped }: SaveResult,
   fileState: "waiting" | "sent" | "failed",
   fileAt: number | undefined,
-): string {
-  const parts = [`Proof of a message, made <t:${signedAt}:f>`];
-  if (fileState === "waiting" && fileAt) parts.push(`file <t:${fileAt}:R>`);
-  if (fileState === "failed") parts.push("file not sent, Discord still accepted the token inside it");
+) {
+  const lines = [`Made <t:${signedAt}:f>`];
+  if (fileState === "waiting" && fileAt) lines.push(`File arrives <t:${fileAt}:R>`);
+  if (fileState === "failed") lines.push("File not sent. Discord still accepted the token inside it.");
   const total = saved.length + skipped.length;
   if (total && saved.length < total) {
     const list = skipped.map((s) => `${s.filename} (${s.reason})`).join(", ");
-    parts.push(`${saved.length} of ${total} attachments saved. Not saved: ${escapeMarkdown(clip(list, NOT_SAVED_LIMIT))}`);
+    lines.push(`${saved.length} of ${total} attachments saved. Not saved: ${escapeMarkdown(clip(list, NOT_SAVED_LIMIT))}`);
   }
-  return `-# ${parts.join(" · ")}`;
+  return { name: "Proof", value: clip(lines.join("\n"), FIELD_LIMIT), inline: false };
 }
 
 /**
- * The proof DM: a small status line, the message as an embed, and links.
+ * The proof DM: the message as an embed with the proof's details at the bottom, and links.
  * The file is attached once its token is dead. The log copy adds who ran the command.
  */
 export function buildProofMessage(
@@ -137,8 +144,7 @@ export function buildProofMessage(
   const shown = [...(message.attachments ?? []), ...forwarded];
   const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
   return {
-    content: statusLine(signedAt, attachments, fileState, fileAt),
-    embeds: [messageEmbed(message, shown, log)],
+    embeds: [messageEmbed(message, shown, log, proofField(signedAt, attachments, fileState, fileAt))],
     components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
   };
 }

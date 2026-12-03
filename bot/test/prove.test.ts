@@ -90,9 +90,9 @@ test("DMs the card at once, then sends the finished proof as a new message so it
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
   const first = calls[1], last = calls[5];
   assert.equal(first!.file, undefined);
-  assert.match(first!.message!.content!, /file <t:1800000900:R>/);
+  assert.match(field(first!.message!, "Proof")!, /File arrives <t:1800000900:R>/);
   assert.equal(last!.file, "message-9.proof.json");
-  assert.equal(last!.message!.content, "-# Proof of a message, made <t:1800000000:f>");
+  assert.equal(field(last!.message!, "Proof"), "Made <t:1800000000:f>");
 });
 
 test("waits while Discord still accepts the token", async () => {
@@ -111,7 +111,7 @@ test("never sends the file if the token is never rejected", async (t) => {
   const last = calls.at(-2)!;
   assert.deepEqual(calls.slice(-2).map((c) => c.call), ["send", "delete m0"]);
   assert.equal(last.file, undefined);
-  assert.match(last.message!.content!, /file not sent/);
+  assert.match(field(last.message!, "Proof")!, /File not sent/);
 });
 
 test("refuses when too many proofs are waiting, and frees the slot afterwards", async () => {
@@ -151,7 +151,7 @@ test("posts the same to the log channel, with who ran it", async () => {
   assert.equal(log.file, dm.file);
   assert.equal(field(dm.message!, "Proved by"), undefined);
   assert.equal(field(log.message!, "Proved by"), "<@5> @u");
-  assert.equal(log.message!.content, dm.message!.content);
+  assert.equal(field(log.message!, "Proof"), field(dm.message!, "Proof"));
   assert.equal(embedOf(log.message!).description, embedOf(dm.message!).description);
 });
 
@@ -177,7 +177,8 @@ test("the message is an embed with avatar, name, @username and sent time", () =>
   assert.equal(embed.footer.text, "Sent");
   assert.equal(embed.timestamp, message.timestamp);
   assert.equal(field(m, "Edited"), `<t:${Date.parse("2026-12-01T10:05:00+00:00") / 1000}:f>`);
-  assert.equal(m.content, "-# Proof of a message, made <t:1800000000:f>");
+  assert.equal(field(m, "Proof"), "Made <t:1800000000:f>");
+  assert.equal(m.content, undefined);
   assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
 });
 
@@ -203,7 +204,7 @@ test("the first image is shown and other files are listed", () => {
     { saved: ["pic.png"], skipped: [{ filename: "notes.txt", reason: "too big" }] });
   assert.equal(embedOf(m).image!.url, "https://cdn.discordapp.com/attachments/3/1/pic.png");
   assert.equal(field(m, "Attachments"), "📎 notes.txt · 2.0 KB");
-  assert.match(m.content!, /1 of 2 attachments saved\. Not saved: notes\.txt \\\(too big\\\)/);
+  assert.match(field(m, "Proof")!, /1 of 2 attachments saved\. Not saved: notes\.txt \\\(too big\\\)/);
 });
 
 test("long content is cut to fit the embed", () => {

@@ -173,8 +173,8 @@ async function addFiles(list) {
       continue;
     }
     proofs.forEach((proof, i) => {
-      if (entries.some((e) => e.proof && e.proof.signature === proof?.signature && e.proof.body_b64 === proof.body_b64
-        && e.proof.timestamp === proof.timestamp)) return;
+      if (entries.some((e) => e.proof && e.proof.signature === proof?.signature && e.proof.body_b64 === proof?.body_b64
+        && e.proof.timestamp === proof?.timestamp)) return;
       entries.push(parseProof(proofs.length > 1 ? `${file.name} #${i + 1}` : file.name, proof));
     });
   }

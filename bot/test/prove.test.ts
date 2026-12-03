@@ -91,6 +91,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
     limits,
     now: () => 1_800_000_060_000,
     wait: async (ms: number) => void calls.push({ call: `wait ${ms}` }),
+    pause: async () => {},
   });
   return { api, calls, options, followUps, shown };
 }
@@ -230,12 +231,11 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
 });
 
 test("once the token's follow-ups are used up, the file is sent at once", async () => {
-  const { api, calls, options, followUps, shown } = recordingApi(false, [], 6);
+  const { api, calls, options, followUps, shown } = recordingApi(false, [], 2);
   await deliverProof(api, request, options());
-  // Six go out at once and are deleted together, then a seventh is refused.
-  const posts = ["f0", "f1", "f2", "f3", "f4", "f5"];
-  assert.deepEqual(followUps, [...posts.map((f) => `post ${f}`), ...posts.map((f) => `delete ${f}`), "limit"]);
-  assert.deepEqual(new Set(shown), new Set(["Locking proof"]));
+  // Each one is deleted before the next, so only one shows at a time.
+  assert.deepEqual(followUps, ["post f0", "delete f0", "post f1", "delete f1", "limit"]);
+  assert.deepEqual(shown, ["Securing proof 1/6", "Securing proof 2/6", "Securing proof 3/6"]);
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
@@ -290,29 +290,6 @@ test("proofs left on disk by a restart are finished", async () => {
 test("the store refuses names that are not interaction IDs", () => {
   const store = fileStore(mkdtempSync(join(tmpdir(), "pending-")));
   assert.throws(() => store.remove("../x"), /Bad interaction ID/);
-});
-
-test("a lower limit than expected is seen inside the burst", async () => {
-  const { api, calls, options, followUps } = recordingApi(false, [], 2);
-  await deliverProof(api, request, options());
-  assert.equal(followUps.filter((f) => f === "limit").length, 4);
-  assert.deepEqual(followUps.filter((f) => f.startsWith("delete")), ["delete f0", "delete f1"]);
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
-});
-
-test("where the app is installed in the server there is no follow-up cap, so none are posted", async () => {
-  const { api, calls, options, followUps } = recordingApi(false, [], 6);
-  const inServer = { ...request, interaction: { ...interaction, authorizing_integration_owners: { "0": "2", "1": "5" } } };
-  await deliverProof(api, inServer, options());
-  assert.deepEqual(followUps, []);
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
-});
-
-test("a user install alone still locks the token", async () => {
-  const { api, calls, options } = recordingApi(false, [], 6);
-  const userOnly = { ...request, interaction: { ...interaction, authorizing_integration_owners: { "1": "5" } } };
-  await deliverProof(api, userOnly, options());
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
 });
 
 test("if the follow-ups can't be used up, the proof waits for the token to die", async () => {

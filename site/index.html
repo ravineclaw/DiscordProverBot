@@ -1154,8 +1154,9 @@ function shownCheck(id) {
   if (isRight(id, mine)) return mine;
   return fromLink ?? mine;
 }
-// True when the image in the message is this file, not the blurred preview.
-const displayed = (id, c) => c === shownCheck(id) && (isRight(id, c) || c.fromDiscord);
+// True when the image in the message is this file, not the blurred preview. Matching details alone
+// aren't enough, since any file can be made to match them: only the bot's hash or Discord's own copy.
+const displayed = (id, c) => c === shownCheck(id) && (c.exact || c.fromDiscord);
 // The user's file when something else is shown in its place.
 const hiddenUpload = (id) => { const mine = uploads.get(id); return mine && mine !== shownCheck(id) ? mine : undefined; };
 const botHashes = new Map(); // attachment ID -> { sha256, at } from a verified proof

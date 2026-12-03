@@ -179,7 +179,7 @@ test("the first image is shown and other files are listed", () => {
   const m = buildProofMessage(interaction,
     { ...message, attachments: [a("1", "pic.png", "image/png"), a("2", "notes.txt", "text/plain")] }, 0, "x");
   assert.equal(embedOf(m).image!.url, "https://cdn.discordapp.com/attachments/3/1/pic.png");
-  assert.equal(field(m, "Attachments"), "📎 notes.txt · 2.0 KB");
+  assert.equal(field(m, "Attachments"), "📎 notes.txt (2.0 KB)");
 });
 
 test("long content is cut to fit the embed", () => {

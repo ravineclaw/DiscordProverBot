@@ -83,7 +83,7 @@ function messageEmbed(
   const fields = [];
   if (message.edited_timestamp) fields.push({ name: "Edited", value: `<t:${seconds(message.edited_timestamp)}:f>`, inline: true });
   if (others.length) {
-    const list = others.map((a) => `📎 ${escapeMarkdown(a.filename)} · ${size(a.size)}`).join("\n");
+    const list = others.map((a) => `📎 ${escapeMarkdown(a.filename)} (${size(a.size)})`).join("\n");
     fields.push({ name: "Attachments", value: clip(list, FIELD_LIMIT), inline: false });
   }
   if (proof) fields.push(proof);

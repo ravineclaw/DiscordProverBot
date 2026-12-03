@@ -119,29 +119,28 @@
   .reaction.me { background: var(--d-mention-bg); border-color: #5865f2; color: var(--d-mention); }
   .reaction .emoji { width: 16px; height: 16px; }
   .sticker { display: block; width: 160px; height: 160px; object-fit: contain; margin-top: 4px; }
-  .att { margin-top: 6px; max-width: 432px; }
+  .att { margin-top: 6px; max-width: 400px; }
   .media { display: block; max-width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; background: var(--d-2); }
   canvas.media, img.media.mine { cursor: default; }
-  .filecard { background: var(--d-2); border: 1px solid var(--d-3); border-radius: 8px; }
-  .att .media + .filecard { margin-top: 4px; }
-  .filecard.over { border: 1px dashed var(--d-link); }
-  .filecard .top { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; }
-  .filecard .top > .ic svg { width: 26px; height: 34px; color: var(--d-link); stroke-width: 1.6; }
+  .filecard { background: var(--d-2); border: 1px solid var(--d-3); border-radius: 8px; padding: 16px; }
+  .att .media + .filecard { margin-top: 8px; }
+  .filecard.over { border-color: var(--d-link); }
+  .filecard .top { display: flex; align-items: center; gap: 8px; }
+  .filecard .top > .ic svg { width: 30px; height: 40px; color: var(--d-link); stroke-width: 1.5; }
   .filecard .meta { flex: 1; min-width: 0; }
-  .filecard .fname { color: var(--d-head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 20px; }
-  .filecard .fsize { display: flex; align-items: center; gap: 6px; color: var(--d-muted); font-size: 12px; line-height: 16px; }
-  .filecard .hashed { display: inline-flex; align-items: center; gap: 3px; cursor: default; }
-  .filecard .hashed .ic svg { width: 12px; height: 12px; }
-  .filecard .compare { flex: none; font: 500 13px/16px inherit; padding: 6px 12px; border-radius: 4px; border: 0; background: var(--d-tool); color: var(--d-head); cursor: pointer; }
-  .filecard .compare:hover { background: var(--d-reply); }
-  .checks { border-top: 1px solid var(--d-3); padding: 8px 14px 10px; font-size: 13px; line-height: 18px; }
-  .checks .source { color: var(--d-muted); font-size: 12px; margin-bottom: 4px; }
-  .vstatus { display: flex; align-items: center; gap: 6px; font-weight: 500; }
-  .vstatus + .vstatus, .vdiff + .vstatus { margin-top: 4px; }
-  .vstatus .ic svg { width: 16px; height: 16px; }
-  .vstatus.ok { color: var(--d-ok); } .vstatus.bad { color: var(--d-bad); } .vstatus.none { color: var(--d-muted); font-weight: 400; }
-  .vdiff { margin: 2px 0 0 22px; color: var(--d-muted); font-size: 12px; }
-  .vthumb { display: block; max-width: 160px; max-height: 120px; margin-top: 8px; border-radius: 4px; }
+  .filecard .fname { color: var(--d-link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 20px; }
+  .filecard .fsize { color: var(--d-muted); font-size: 12px; line-height: 16px; }
+  .filecard .compare { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--d-icon); cursor: pointer; }
+  .filecard .compare:hover { color: var(--d-head); background: var(--d-tool); }
+  .filecard .compare .ic svg { width: 22px; height: 22px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 38px; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; line-height: 18px; cursor: default;
+    background: var(--d-3); color: var(--d-muted); }
+  .tag .ic svg { width: 14px; height: 14px; stroke-width: 2.5; }
+  .tag.ok { background: light-dark(rgb(26 127 69 / .12), rgb(35 165 90 / .16)); color: var(--d-ok); }
+  .tag.bad { background: light-dark(rgb(210 45 57 / .1), rgb(242 63 66 / .16)); color: var(--d-bad); }
+  .vdiff { margin: 6px 0 0 38px; color: var(--d-bad); font-size: 12px; line-height: 16px; }
+  .vthumb { display: block; max-width: 160px; max-height: 120px; margin: 8px 0 0 38px; border-radius: 4px; }
   .linkish { font: inherit; color: var(--d-link); background: none; border: 0; padding: 0; cursor: pointer; }
   .linkish:hover { text-decoration: underline; }
 
@@ -457,6 +456,7 @@ const ICONS = {
   cross: '<path d="M6 6l12 12M18 6L6 18"/>',
   alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
   minus: '<path d="M6 12h12"/>',
+  upload: '<path d="M12 16V4M6 10l6-6 6 6M4 20h16"/>',
 };
 const icon = (name) => el("span", { className: "ic", ariaHidden: "true",
   innerHTML: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>` });
@@ -1117,14 +1117,14 @@ function attachment(a) {
     main = a.width && a.height ? fitted(shown, a.width, a.height) : shown;
   }
 
-  const details = el("div", { className: "fsize" }, el("span", {}, bytesText(a.size)));
-  if (hash) details.append(el("span", {}, "·"), tipped(el("span", { className: "hashed" }, icon("shield"), "Hash signed by the bot"), `SHA-256
-${hash.sha256}`));
   const card = el("div", { className: "filecard" },
     el("div", { className: "top" }, icon("file"),
-      el("div", { className: "meta" }, el("div", { className: "fname" }, a.filename), details),
-      el("button", { className: "compare", type: "button", onclick: () => input.click() }, check ? "Compare another" : "Compare"), input),
-    check && checkResult(a, check, hash));
+      el("div", { className: "meta" },
+        el("div", { className: "fname" }, a.filename),
+        el("div", { className: "fsize" }, check?.fromDiscord ? `${bytesText(a.size)}, loaded from Discord` : bytesText(a.size))),
+      tipped(el("button", { className: "compare", type: "button", ariaLabel: "Compare a file", onclick: () => input.click() }, icon("upload")), "Compare a file"),
+      input),
+    tags(a, check, hash));
 
   const node = el("div", { className: "att" }, main, card);
   node.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); card.classList.add("over"); };
@@ -1133,24 +1133,27 @@ ${hash.sha256}`));
   return node;
 }
 
-// Two results: Discord's signed details, then the bot's signed hash.
-function checkResult(a, { exact, image, differences, fromDiscord }, hash) {
-  const line = (kind, name, text, tip) => {
-    const node = el("div", { className: `vstatus ${kind}` }, icon(name), text);
-    return tip ? tipped(node, tip) : node;
-  };
+// One tag for Discord's signed details and one for the bot's signed hash.
+function tags(a, check, hash) {
+  const tag = (kind, name, text, tip) => tipped(el("span", { className: `tag ${kind}` }, icon(name), text), tip);
+  const row = el("div", { className: "tags" });
+  if (!check) {
+    if (hash) row.append(tag("", "shield", "Bot hash", `SHA-256 signed by the bot
+${hash.sha256}`));
+    return row.children.length ? row : null;
+  }
+  const { exact, image, differences, fromDiscord } = check;
   const signed = ["size", a.content_type && "type", a.width && a.height && "dimensions"].filter(Boolean);
   const list = signed.length > 1 ? `${signed.slice(0, -1).join(", ")} and ${signed.at(-1)}` : signed[0];
-  const out = el("div", { className: "checks" },
-    el("div", { className: "source" }, fromDiscord ? "Loaded from the link in the proof" : "Your file"));
-  if (differences.length) {
-    out.append(line("bad", "cross", "Doesn't match Discord's signed details"),
-      el("ul", { className: "vdiff" }, ...differences.map((d) => el("li", {}, d))));
-  } else out.append(line("ok", "check", `Matches Discord's signed ${list}`));
-  if (!hash) out.append(line("none", "minus", "No hash from the bot, the bytes aren't checked"));
-  else if (exact) out.append(line("ok", "check", "Matches the bot's signed hash", `Same bytes the bot downloaded
-${when(hash.at * 1000)}`));
-  else out.append(line("bad", "cross", "Doesn't match the bot's signed hash"));
+  row.append(differences.length
+    ? tag("bad", "cross", "Discord details differ", differences.join("\n"))
+    : tag("ok", "check", "Discord details match", `Same ${list} as Discord signed`));
+  if (!hash) row.append(tag("", "minus", "No bot hash", "This proof has no hash from the bot, so the bytes aren't checked"));
+  else if (exact) row.append(tag("ok", "check", "Bot hash matches", `Same bytes the bot downloaded ${when(hash.at * 1000)}
+${hash.sha256}`));
+  else row.append(tag("bad", "cross", "Bot hash differs", "Not the bytes the bot downloaded"));
+  const out = el("div", {}, row);
+  if (differences.length) out.append(el("ul", { className: "vdiff" }, ...differences.map((d) => el("li", {}, d))));
   if (image && !exact && !fromDiscord) out.append(el("img", { className: "vthumb", alt: "Your file", src: image.src }));
   return out;
 }

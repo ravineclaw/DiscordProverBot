@@ -95,7 +95,7 @@ test("the DM file holds the saved attachments and the summary names skipped ones
     interaction: { id: "1", application_id: "1", type: 2, token: "t", channel_id: "3" },
     message, invoker: { id: "5", username: "u" }, proof: newProof(),
   };
-  await deliverProof(api, download, request, "https://example.test/");
+  await deliverProof(api, download, request, { verifierUrl: "https://example.test/" });
   const last = sent.at(-1)!;
   assert.match(last.content, /Attachments: 2, 1 saved in the file/);
   assert.match(last.content, /Not saved: b\.bin \\\(download failed\\\)/);

@@ -18,5 +18,9 @@ const port = Number(process.env.PORT || 3000);
 createInteractionServer({
   publicKey: publicKeyFromHex(application.verify_key),
   publicKeyHex: application.verify_key,
-  prove: (request) => deliverProof(api, downloadFile, request, VERIFIER_URL),
+  prove: (request) =>
+    deliverProof(api, downloadFile, request, {
+      verifierUrl: VERIFIER_URL,
+      logChannelId: process.env.LOG_CHANNEL_ID || undefined,
+    }),
 }).listen(port, "127.0.0.1", () => console.log(`Listening on 127.0.0.1:${port}`));

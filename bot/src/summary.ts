@@ -1,5 +1,5 @@
 import type { SaveResult } from "./proof.ts";
-import type { Interaction, Message } from "./types.ts";
+import type { Interaction, Message, User } from "./types.ts";
 
 export const MESSAGE_LIMIT = 2000;
 export const TOKEN_LIFETIME_SECONDS = 15 * 60;
@@ -35,6 +35,7 @@ export function buildSummary(
   signedAt: number,
   verifierUrl: string,
   attachments: SaveResult = { saved: [], skipped: [] },
+  log?: { invoker: User; delivered: boolean },
 ): string {
   const { guild_id: guildId } = interaction;
   const channelId = interaction.channel_id ?? message.channel_id;
@@ -42,6 +43,12 @@ export function buildSummary(
 
   const head = [
     "**Proof created**",
+    ...(log
+      ? [
+          `Run by: ${escapeMarkdown(log.invoker.global_name ?? log.invoker.username)} (${escapeMarkdown(log.invoker.username)}), ID \`${log.invoker.id}\``,
+          `DM: ${log.delivered ? "sent" : "failed"}`,
+        ]
+      : []),
     `Author: ${escapeMarkdown(author.global_name ?? author.username)} (${escapeMarkdown(author.username)}), ID \`${author.id}\`${author.bot ? ", bot" : ""}`,
     `Sent: ${discordTime(message.timestamp)}`,
     `Edited: ${message.edited_timestamp ? `yes, ${discordTime(message.edited_timestamp)}` : "no"}`,

@@ -53,10 +53,10 @@
 </ul>
 
 <h2 id="check">Checking this site</h2>
-<p>GitHub publishes this site straight from the <code>docs</code> folder of the <a href="https://github.com/ravineclaw/DiscordProverBot">repository</a>, unchanged. The verifier page compares itself with that file and shows the commit at the bottom. That check runs inside the page, so to check without trusting the page, compare the two yourself:</p>
+<p>GitHub publishes this site from the <code>site</code> folder of the <a href="https://github.com/ravineclaw/DiscordProverBot">repository</a>, unchanged. The verifier page compares itself with that file and shows the commit at the bottom. That check runs inside the page, so to check without trusting the page, compare the two yourself:</p>
 <pre>curl -s https://ravineclaw.github.io/DiscordProverBot/ | sha256sum
-curl -s https://raw.githubusercontent.com/ravineclaw/DiscordProverBot/main/docs/index.html | sha256sum</pre>
-<p>The two lines should match. You can also skip the site: clone the repository and open <code>docs/index.html</code> from disk. It works the same way.</p>
+curl -s https://raw.githubusercontent.com/ravineclaw/DiscordProverBot/main/site/index.html | sha256sum</pre>
+<p>The two lines should match. You can also skip the site: clone the repository and open <code>site/index.html</code> from disk. It works the same way.</p>
 
 <h2>Privacy</h2>
 <p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars and custom emoji, and GitHub to compare the page with its source.</p>

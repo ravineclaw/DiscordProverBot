@@ -12,7 +12,7 @@ The bot stores nothing itself. It DMs the proof to the person who ran the comman
 
 Verifier: https://ravineclaw.github.io/DiscordProverBot/
 
-GitHub Pages publishes `docs/` from `main` unchanged, so the live page is byte for byte the file in this repository. The about page shows how to check that.
+A GitHub Actions workflow publishes `site/` from `main` unchanged, so the live page is byte for byte the file in this repository. The about page shows how to check that.
 
 ## What is and isn't proven
 
@@ -46,7 +46,7 @@ The bot listens on `127.0.0.1` only, so put an HTTPS proxy in front of it. In th
 
 | Path | Contents |
 |---|---|
-| `docs/` | Verifier page and about page, served by GitHub Pages from `main` |
+| `site/` | Verifier page and about page, published to GitHub Pages on every push to `main` |
 | `bot/` | Interactions endpoint and DM logic |
 
 ## License

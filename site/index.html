@@ -186,7 +186,7 @@
 <section id="messageSection" hidden><h2>Messages</h2>
   <div id="messages"></div>
 </section>
-<footer class="dim" id="source">This page is <a href="https://github.com/ravineclaw/DiscordProverBot/blob/main/docs/index.html">docs/index.html</a> in the repository. <a href="about/index.html#check">How to check</a></footer>
+<footer class="dim" id="source">This page is <a href="https://github.com/ravineclaw/DiscordProverBot/blob/main/site/index.html">site/index.html</a> in the repository. <a href="about/index.html#check">How to check</a></footer>
 </main>
 
 <script>
@@ -1214,20 +1214,20 @@ themeLabel();
 
 /* ---------- is this page the published source? ---------- */
 
-// Compares this page with docs/index.html at the latest commit that changed it. The about page explains how to check without trusting this.
+// Compares this page with site/index.html at the latest commit that changed it. The about page explains how to check without trusting this.
 (async () => {
   if (!location.hostname.endsWith("github.io")) return;
   const repo = "ravineclaw/DiscordProverBot";
   const sha256 = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
   try {
-    const commits = await (await fetch(`https://api.github.com/repos/${repo}/commits?path=docs/index.html&sha=main&per_page=1`)).json();
+    const commits = await (await fetch(`https://api.github.com/repos/${repo}/commits?path=site/index.html&sha=main&per_page=1`)).json();
     const commit = commits[0].sha;
     const [live, source] = await Promise.all([
       fetch(location.href, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-      fetch(`https://raw.githubusercontent.com/${repo}/${commit}/docs/index.html`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
+      fetch(`https://raw.githubusercontent.com/${repo}/${commit}/site/index.html`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
     ]);
     const same = (await sha256(live)) === (await sha256(source));
-    const link = el("a", { href: `https://github.com/${repo}/blob/${commit}/docs/index.html` }, `docs/index.html at ${commit.slice(0, 7)}`);
+    const link = el("a", { href: `https://github.com/${repo}/blob/${commit}/site/index.html` }, `site/index.html at ${commit.slice(0, 7)}`);
     $("source").replaceChildren(
       el("span", { className: same ? "ok" : "warn" }, same ? "Same as " : "Differs from "), link,
       same ? ". " : ". GitHub may still be publishing a change. ",

@@ -1,5 +1,5 @@
 import { required } from "./config.ts";
-import { discordApi, fetchApplication } from "./discord.ts";
+import { discordApi, downloadFile, fetchApplication } from "./discord.ts";
 import { deliverProof } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
@@ -18,5 +18,5 @@ const port = Number(process.env.PORT || 3000);
 createInteractionServer({
   publicKey: publicKeyFromHex(application.verify_key),
   publicKeyHex: application.verify_key,
-  prove: (request) => deliverProof(api, request, VERIFIER_URL),
+  prove: (request) => deliverProof(api, downloadFile, request, VERIFIER_URL),
 }).listen(port, "127.0.0.1", () => console.log(`Listening on 127.0.0.1:${port}`));

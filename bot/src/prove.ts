@@ -1,7 +1,10 @@
 import type { DiscordApi } from "./discord.ts";
-import type { Proof } from "./proof.ts";
+import { attachmentsOf, proofFileText, saveAttachments, type Download, type Proof } from "./proof.ts";
 import { buildSummary } from "./summary.ts";
 import type { Interaction, Message, User } from "./types.ts";
+
+/** Discord's upload limit for a bot message without boosts. */
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 export interface ProveRequest {
   interaction: Interaction;
@@ -13,8 +16,10 @@ export interface ProveRequest {
 /** DMs the proof to the person who ran the command. Nothing is kept. */
 export async function deliverProof(
   api: DiscordApi,
+  download: Download,
   { interaction, message, invoker, proof }: ProveRequest,
   verifierUrl: string,
+  maxFileBytes = MAX_FILE_BYTES,
 ): Promise<void> {
   const reply = (content: string) =>
     api.editReply(interaction.application_id, interaction.token, content);
@@ -22,8 +27,9 @@ export async function deliverProof(
   try {
     const channel = await api.openDm(invoker.id);
     const placeholder = await api.send(channel, "Creating proof…");
-    const summary = buildSummary(interaction, message, Number(proof.timestamp), verifierUrl);
-    const file = { name: `message-${message.id}.proof.json`, data: JSON.stringify(proof, null, 2) };
+    const saved = await saveAttachments(proof, attachmentsOf(message), download, maxFileBytes);
+    const summary = buildSummary(interaction, message, Number(proof.timestamp), verifierUrl, saved);
+    const file = { name: `message-${message.id}.proof.json`, data: proofFileText(proof) };
     // A placeholder that cannot be deleted must not stop the proof.
     await api.delete(channel, placeholder).catch(logError);
     await api.send(channel, summary, file);

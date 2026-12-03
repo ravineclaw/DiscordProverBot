@@ -5,6 +5,16 @@ export interface User {
   bot?: boolean;
 }
 
+export interface Attachment {
+  id: string;
+  filename: string;
+  size: number;
+  url: string;
+  content_type?: string;
+  width?: number | null;
+  height?: number | null;
+}
+
 export interface Message {
   id: string;
   channel_id: string;
@@ -13,7 +23,8 @@ export interface Message {
   timestamp: string;
   edited_timestamp?: string | null;
   webhook_id?: string;
-  attachments?: { id: string; filename: string; size: number }[];
+  attachments?: Attachment[];
+  message_snapshots?: { message: { attachments?: Attachment[] } }[];
 }
 
 export interface Interaction {

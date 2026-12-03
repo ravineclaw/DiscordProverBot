@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DiscordApi } from "../src/discord.ts";
+import type { Download } from "../src/proof.ts";
 import { deliverProof, type ProveRequest } from "../src/prove.ts";
 import { buildSummary, MESSAGE_LIMIT } from "../src/summary.ts";
 import type { Interaction, Message } from "../src/types.ts";
@@ -27,6 +28,10 @@ const request: ProveRequest = {
   proof: { v: 1, timestamp: "1800000000", signature: "s", body_b64: "b" },
 };
 
+const noDownload: Download = async () => {
+  throw new Error("no downloads in this test");
+};
+
 function fakeApi(failOn?: keyof DiscordApi) {
   const calls: string[] = [];
   const step = async (name: keyof DiscordApi, detail = "") => {
@@ -45,7 +50,7 @@ function fakeApi(failOn?: keyof DiscordApi) {
 
 test("sends the placeholder, deletes it, then sends the proof", async () => {
   const { api, calls } = fakeApi();
-  await deliverProof(api, request, "https://example.test/");
+  await deliverProof(api, noDownload, request, "https://example.test/");
   assert.deepEqual(calls, [
     "openDm",
     "send",
@@ -58,7 +63,7 @@ test("sends the placeholder, deletes it, then sends the proof", async () => {
 test("says so in the ephemeral reply when the DM fails", async (t) => {
   t.mock.method(console, "error", () => {});
   const { api, calls } = fakeApi("send");
-  await deliverProof(api, request, "https://example.test/");
+  await deliverProof(api, noDownload, request, "https://example.test/");
   assert.match(calls.at(-1)!, /^editReply Couldn't DM you/);
 });
 

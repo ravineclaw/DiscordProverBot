@@ -91,6 +91,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
     limits,
     now: () => 1_800_000_060_000,
     wait: async (ms: number) => void calls.push({ call: `wait ${ms}` }),
+    pause: async () => {},
   });
   return { api, calls, options, followUps, shown };
 }

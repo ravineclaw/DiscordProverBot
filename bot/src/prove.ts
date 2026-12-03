@@ -47,6 +47,8 @@ export interface DeliverOptions {
   store?: PendingStore;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
+  /** Pause between the locking follow-ups, so each count can be read. */
+  pause?: (ms: number) => Promise<void>;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -111,7 +113,7 @@ async function post(
   const { verifierUrl, store } = options;
   const { application_id: appId, token } = interaction;
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
-  const instant = await useUpFollowUps(api, appId, token);
+  const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
   const dmFile = instant ? fileOf(message, proof) : undefined;
   let delivered = false;
 
@@ -143,18 +145,26 @@ async function post(
 const MAX_FOLLOW_UPS = 20;
 // How many follow-ups Discord allowed per interaction when tested on 2026-12-03. Only used for the count shown.
 const EXPECTED_FOLLOW_UPS = 6;
+// How long each count stays on screen before the next one.
+const SHOW_EACH_MS = 500;
 
 /**
  * Posts hidden follow-ups until Discord refuses any more, then deletes them. Deleting
  * them does not give the token its follow-ups back, so it can no longer post anything.
  * True only once Discord has said the limit is reached.
  */
-export async function useUpFollowUps(api: DiscordApi, appId: string, token: string): Promise<boolean> {
+export async function useUpFollowUps(
+  api: DiscordApi,
+  appId: string,
+  token: string,
+  pause: (ms: number) => Promise<void> = sleep,
+): Promise<boolean> {
   try {
     for (let i = 0; i < MAX_FOLLOW_UPS; i++) {
       const id = await api.followUp(appId, token, `Securing proof ${Math.min(i + 1, EXPECTED_FOLLOW_UPS)}/${EXPECTED_FOLLOW_UPS}`);
       if (id === "limit") return true;
       // Deleted at once, so at most one hidden message shows at a time, in place of "thinking".
+      await pause(SHOW_EACH_MS);
       await api.deleteFollowUp(appId, token, id).catch(logError);
     }
   } catch (error) {

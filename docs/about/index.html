@@ -14,7 +14,12 @@
   h2 { font-size: 17px; margin: 28px 0 8px; }
   a { color: inherit; }
   li { margin-bottom: 6px; }
+  code, pre { font: 13px ui-monospace, Consolas, monospace; }
+  pre { background: light-dark(#f2f3f5, #2b2d31); padding: 8px 12px; border-radius: 4px; overflow-x: auto; }
 </style>
+<script>
+  try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+</script>
 </head>
 <body>
 <main>
@@ -41,14 +46,20 @@
 <ul>
   <li>Only proven messages are shown. Check the original channel for context.</li>
   <li>Earlier and later edits are not shown unless they were proven too.</li>
-  <li>Attachment contents are not signed.</li>
+  <li>Attachment contents are not signed. Proving them with hardware is planned.</li>
   <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
   <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
   <li>The file arrives 15 minutes after the command, because it holds a token that works until then.</li>
 </ul>
 
+<h2 id="check">Checking this site</h2>
+<p>GitHub publishes this site straight from the <code>docs</code> folder of the <a href="https://github.com/ravineclaw/DiscordProverBot">repository</a>, unchanged. The verifier page compares itself with that file and shows the commit at the bottom. That check runs inside the page, so to check without trusting the page, compare the two yourself:</p>
+<pre>curl -s https://ravineclaw.github.io/DiscordProverBot/ | sha256sum
+curl -s https://raw.githubusercontent.com/ravineclaw/DiscordProverBot/main/docs/index.html | sha256sum</pre>
+<p>The two lines should match. You can also skip the site: clone the repository and open <code>docs/index.html</code> from disk. It works the same way.</p>
+
 <h2>Privacy</h2>
-<p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars and custom emoji.</p>
+<p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars and custom emoji, and GitHub to compare the page with its source.</p>
 </main>
 </body>
 </html>

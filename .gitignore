@@ -7,3 +7,4 @@ dist/
 payload-logs/
 *.proof.json
 logger/
+pending/

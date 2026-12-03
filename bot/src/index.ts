@@ -1,6 +1,8 @@
+import { fileURLToPath } from "node:url";
 import { required } from "./config.ts";
 import { discordApi, downloadFile, fetchApplication } from "./discord.ts";
-import { deliverProof, PendingLimits } from "./prove.ts";
+import { fileStore } from "./pending.ts";
+import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
 
@@ -14,15 +16,21 @@ if (application.id !== required("DISCORD_APPLICATION_ID")) {
 
 const api = discordApi(botToken);
 const port = Number(process.env.PORT || 3000);
-const limits = new PendingLimits();
+const idList = (value = "") => new Set(value.split(",").map((id) => id.trim()).filter((id) => /^[0-9]+$/.test(id)));
+
+const options: DeliverOptions = {
+  verifierUrl: VERIFIER_URL,
+  logChannelId: process.env.LOG_CHANNEL_ID || undefined,
+  instantUserIds: idList(process.env.INSTANT_USER_IDS),
+  limits: new PendingLimits(),
+  store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),
+};
+
+const resumed = resumePending(api, options);
+if (resumed) console.log(`Resumed ${resumed} waiting proofs`);
 
 createInteractionServer({
   publicKey: publicKeyFromHex(application.verify_key),
   publicKeyHex: application.verify_key,
-  prove: (request) =>
-    deliverProof(api, downloadFile, request, {
-      verifierUrl: VERIFIER_URL,
-      logChannelId: process.env.LOG_CHANNEL_ID || undefined,
-      limits,
-    }),
+  prove: (request) => deliverProof(api, downloadFile, request, options),
 }).listen(port, "127.0.0.1", () => console.log(`Listening on 127.0.0.1:${port}`));

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DiscordApi } from "../src/discord.ts";
 import type { Download } from "../src/proof.ts";
-import { deliverProof, PendingLimits, type ProveRequest } from "../src/prove.ts";
+import { deliverProof, PendingLimits, resumePending, type PendingProof, type ProveRequest } from "../src/prove.ts";
+import { fileStore } from "../src/pending.ts";
+import { mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { OutgoingMessage } from "../src/discord.ts";
 import { buildProofMessage, DESCRIPTION_LIMIT } from "../src/summary.ts";
 import type { Interaction, Message } from "../src/types.ts";
@@ -241,4 +245,58 @@ test("look-alike @ signs and hidden characters are removed from display names", 
   assert.equal(name("Admin (﹫admin)"), "Admin (admin) (@real)");
   assert.equal(name("A‮dmin​"), "Admin (@real)");
   assert.equal(name("​@"), "@real");
+});
+
+test("the whole embed stays within Discord's 6000 character limit", () => {
+  const many = Array.from({ length: 40 }, (_, i) => ({
+    id: String(i), filename: `${"long-name-".repeat(5)}${i}.zip`, size: 9, url: `https://cdn.discordapp.com/a/${i}`, content_type: "application/zip",
+  }));
+  const big = { ...message, content: "x".repeat(4096), edited_timestamp: "2026-12-01T10:05:00+00:00", attachments: many };
+  const skipped = many.map((a) => ({ filename: a.filename, reason: "too big" as const }));
+  const m = buildProofMessage(interaction, big, 0, "x", { saved: [], skipped },
+    { log: { invoker: { id: "5", username: "u".repeat(32) }, delivered: false }, fileAt: 900, fileState: "waiting" });
+  const e = embedOf(m);
+  const total = e.author.name.length + e.footer.text.length + (e.description?.length ?? 0)
+    + e.fields!.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
+  assert.ok(total <= 6000, `embed is ${total} characters`);
+});
+
+test("listed users get the file at once, with no waiting", async () => {
+  const { api, calls, options } = recordingApi();
+  await deliverProof(api, noDownload, request, { ...options("log"), instantUserIds: new Set(["5"]) });
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "send", "deleteReply"]);
+  assert.deepEqual(calls.filter((c) => c.call === "send").map((c) => c.file), ["message-9.proof.json", "message-9.proof.json"]);
+  assert.doesNotMatch(field(calls[1]!.message!, "Proof")!, /File arrives/);
+});
+
+test("a waiting proof is kept on disk and removed once finished", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pending-"));
+  const store = fileStore(dir);
+  const { api, calls, options } = recordingApi();
+  let seenWhileWaiting: string[] = [];
+  const opts = { ...options(), store, wait: async (ms: number) => {
+    seenWhileWaiting = readdirSync(dir);
+    calls.push({ call: `wait ${ms}` });
+  } };
+  await deliverProof(api, noDownload, request, opts);
+  assert.deepEqual(seenWhileWaiting, ["100.json"]);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("proofs left on disk by a restart are finished", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pending-"));
+  const store = fileStore(dir);
+  const pending: PendingProof = { ...request, saved: { saved: [], skipped: [] }, posted: [{ channel: "dm", id: "old" }] };
+  store.save(pending);
+  const { api, calls, options } = recordingApi();
+  assert.equal(resumePending(api, { ...options(), store }), 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(calls.map((c) => c.call), ["wait 840000", "check dead", "send", "delete old"]);
+  assert.equal(calls[2]!.file, "message-9.proof.json");
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("the store refuses names that are not interaction IDs", () => {
+  const store = fileStore(mkdtempSync(join(tmpdir(), "pending-")));
+  assert.throws(() => store.remove("../x"), /Bad interaction ID/);
 });

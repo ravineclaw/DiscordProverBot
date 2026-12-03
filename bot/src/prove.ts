@@ -1,5 +1,5 @@
 import type { DiscordApi, ProofFile } from "./discord.ts";
-import { attachmentsOf, proofFileText, saveAttachments, type Download, type Proof } from "./proof.ts";
+import { attachmentsOf, proofFileText, saveAttachments, type Download, type Proof, type SaveResult } from "./proof.ts";
 import { buildProofMessage, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
 import type { Interaction, Message, User } from "./types.ts";
 
@@ -58,6 +58,9 @@ export interface DeliverOptions {
   /** Channel that gets a copy of every proof, with who ran it. */
   logChannelId?: string;
   limits?: PendingLimits;
+  /** Users whose proofs are sent at once, without waiting for the token to expire. */
+  instantUserIds?: Set<string>;
+  store?: PendingStore;
   maxFileBytes?: number;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
@@ -70,7 +73,7 @@ const BUSY = "Too many proofs are waiting. Try again in a few minutes.";
  * DMs the proof's embed at once, and adds the file only once Discord rejects
  * the interaction token inside it, so a shared file can't be used to act as
  * the bot. The log channel, if set, gets the same with who ran the command.
- * The proof is only held in memory while waiting.
+ * A waiting proof is kept in the store, if one is given, so a restart can finish it.
  */
 export async function deliverProof(
   api: DiscordApi,
@@ -86,34 +89,63 @@ export async function deliverProof(
   try {
     const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
     const saved = await saveAttachments(proof, attachmentsOf(message), download, maxFileBytes);
-    const file: ProofFile = { name: `message-${message.id}.proof.json`, data: proofFileText(proof) };
-    const size = Buffer.byteLength(file.data);
+    const size = Buffer.byteLength(proofFileText(proof));
     if (limits && !limits.addBytes(size)) return fail(BUSY);
     held = size;
-    await post(api, { interaction, message, invoker, proof }, options, saved, file);
+    await post(api, { interaction, message, invoker, proof }, options, saved);
   } finally {
     limits?.release(invoker.id, held);
   }
 }
 
+type Log = { invoker: User; delivered: boolean };
+type Posted = { channel: string; id: string; log?: Log };
+
+/** Everything needed to finish a proof after a restart. */
+export interface PendingProof {
+  interaction: Interaction;
+  message: Message;
+  invoker: User;
+  proof: Proof;
+  saved: SaveResult;
+  posted: Posted[];
+}
+
+/** Keeps waiting proofs somewhere that survives a restart. */
+export interface PendingStore {
+  save(proof: PendingProof): void;
+  remove(interactionId: string): void;
+  list(): PendingProof[];
+}
+
+const fileOf = (message: Message, proof: Proof): ProofFile =>
+  ({ name: `message-${message.id}.proof.json`, data: proofFileText(proof) });
+
+function builder(p: Omit<PendingProof, "posted">, verifierUrl: string) {
+  const signedAt = Number(p.proof.timestamp);
+  const fileAt = signedAt + TOKEN_LIFETIME_SECONDS;
+  return (state: "waiting" | "sent" | "failed", log?: Log) =>
+    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, p.saved, { log, fileAt, fileState: state });
+}
+
 async function post(
   api: DiscordApi,
   { interaction, message, invoker, proof }: ProveRequest,
-  { verifierUrl, logChannelId, now = Date.now, wait = sleep }: DeliverOptions,
-  saved: Awaited<ReturnType<typeof saveAttachments>>,
-  file: ProofFile,
+  options: DeliverOptions,
+  saved: SaveResult,
 ): Promise<void> {
+  const { verifierUrl, logChannelId, store } = options;
   const { application_id: appId, token } = interaction;
-  const signedAt = Number(proof.timestamp);
-  const fileAt = signedAt + TOKEN_LIFETIME_SECONDS;
-  type Log = { invoker: User; delivered: boolean };
-  const build = (state: "waiting" | "sent" | "failed", log?: Log) =>
-    buildProofMessage(interaction, message, signedAt, verifierUrl, saved, { log, fileAt, fileState: state });
+  const build = builder({ interaction, message, invoker, proof, saved }, verifierUrl);
+  // Listed users get the file at once, with a token inside that still works for 15 minutes.
+  const instant = options.instantUserIds?.has(invoker.id) ?? false;
+  const first = instant ? "sent" : "waiting";
+  const attached = instant ? fileOf(message, proof) : undefined;
 
-  const posted: { channel: string; id: string; log?: Log }[] = [];
+  const posted: Posted[] = [];
   try {
     const channel = await api.openDm(invoker.id);
-    posted.push({ channel, id: await api.send(channel, build("waiting")) });
+    posted.push({ channel, id: await api.send(channel, build(first), attached) });
   } catch (error) {
     logError(error);
   }
@@ -122,7 +154,7 @@ async function post(
   if (logChannelId) {
     const log = { invoker, delivered };
     try {
-      posted.push({ channel: logChannelId, id: await api.send(logChannelId, build("waiting", log)), log });
+      posted.push({ channel: logChannelId, id: await api.send(logChannelId, build(first, log), attached), log });
     } catch (error) {
       logError(error);
     }
@@ -132,7 +164,27 @@ async function post(
     ? api.deleteReply(appId, token)
     : api.editReply(appId, token, "Couldn't DM you. Allow DMs from this app and try again.")
   ).catch(logError);
-  if (!posted.length) return;
+  if (instant || !posted.length) return;
+
+  const pending = { interaction, message, invoker, proof, saved, posted };
+  try {
+    store?.save(pending);
+  } catch (error) {
+    logError(error);
+  }
+  await finishProof(api, pending, options);
+}
+
+/**
+ * Waits until Discord rejects the token in the proof, then posts the finished proof.
+ * Also used after a restart for proofs that were still waiting.
+ */
+export async function finishProof(api: DiscordApi, pending: PendingProof, options: DeliverOptions): Promise<void> {
+  const { now = Date.now, wait = sleep, store } = options;
+  const { interaction, message, proof, posted } = pending;
+  const { application_id: appId, token } = interaction;
+  const build = builder(pending, options.verifierUrl);
+  const fileAt = Number(proof.timestamp) + TOKEN_LIFETIME_SECONDS;
 
   // Never trust the clock alone: the file goes out only once Discord itself rejects the token.
   await wait(Math.max(0, fileAt * 1000 - now()));
@@ -143,22 +195,34 @@ async function post(
   }
   if (!dead) console.error(`Interaction ${interaction.id}: token still accepted, file not sent`);
 
+  const file = dead ? fileOf(message, proof) : undefined;
   for (const { channel, id, log } of posted) {
     const final = build(dead ? "sent" : "failed", log);
-    const attached = dead ? file : undefined;
     // Edits don't notify. In the DM the finished proof is sent as a new message and the
     // waiting one deleted, so the user gets one notification and one message is left.
     if (!log) {
       try {
-        await api.send(channel, final, attached);
+        await api.send(channel, final, file);
         await api.delete(channel, id).catch(logError);
         continue;
       } catch (error) {
         logError(error);
       }
     }
-    await api.edit(channel, id, final, attached).catch(logError);
+    await api.edit(channel, id, final, file).catch(logError);
   }
+  try {
+    store?.remove(interaction.id);
+  } catch (error) {
+    logError(error);
+  }
+}
+
+/** Picks up proofs that were waiting when the bot stopped. */
+export function resumePending(api: DiscordApi, options: DeliverOptions): number {
+  const waiting = options.store?.list() ?? [];
+  for (const pending of waiting) finishProof(api, pending, options).catch(logError);
+  return waiting.length;
 }
 
 function logError(error: unknown): void {

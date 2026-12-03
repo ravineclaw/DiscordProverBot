@@ -4,6 +4,8 @@ import type { Attachment, Interaction, Message, User } from "./types.ts";
 
 export const TOKEN_LIFETIME_SECONDS = 15 * 60;
 export const DESCRIPTION_LIMIT = 4096;
+/** Discord refuses an embed whose text adds up to more than this. */
+export const EMBED_LIMIT = 6000;
 const NOT_SAVED_LIMIT = 300;
 const FIELD_LIMIT = 1024;
 const BLURPLE = 0x5865f2;
@@ -34,16 +36,16 @@ export function messageLink(interaction: Interaction, message: Message): string 
   return `https://discord.com/channels/${interaction.guild_id ?? "@me"}/${channelId}/${message.id}`;
 }
 
-function description(message: Message): string | undefined {
+function description(message: Message, limit: number): string | undefined {
   const forwarded = message.message_snapshots?.[0]?.message;
   const parts = [];
   if (forwarded) parts.push(`-# ↪ Forwarded\n${forwarded.content || "-# No text"}`);
   if (message.content) parts.push(message.content);
   const text = parts.join("\n\n");
   if (!text) return undefined;
-  if (text.length <= DESCRIPTION_LIMIT) return text;
+  if (text.length <= limit) return text;
   const note = "\n-# Cut off here. The full text is in the proof file.";
-  return cutAt(text, DESCRIPTION_LIMIT - note.length) + note;
+  return cutAt(text, limit - note.length) + note;
 }
 
 const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content_type ?? "");
@@ -79,11 +81,8 @@ function messageEmbed(
     timestamp: message.timestamp,
   };
 
-  const text = description(message);
   const image = attachments.find(isImage);
   const others = attachments.filter((a) => a !== image);
-  if (text) embed.description = text;
-  else if (!attachments.length) embed.description = "-# No text";
   if (image) embed.image = { url: image.url };
 
   const fields = [];
@@ -99,6 +98,13 @@ function messageEmbed(
   }
   fields.push(proof);
   embed.fields = fields;
+
+  // The message text gets whatever room the rest of the embed leaves.
+  const authorName = (embed.author as { name: string }).name;
+  const used = authorName.length + "Sent".length + fields.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
+  const text = description(message, Math.min(DESCRIPTION_LIMIT, EMBED_LIMIT - used));
+  if (text) embed.description = text;
+  else if (!attachments.length) embed.description = "-# No text";
   return embed;
 }
 
@@ -115,7 +121,7 @@ function proofField(
   const total = saved.length + skipped.length;
   if (total && saved.length < total) {
     const list = skipped.map((s) => `${s.filename} (${s.reason})`).join(", ");
-    lines.push(`${saved.length} of ${total} attachments saved. Not saved: ${escapeMarkdown(clip(list, NOT_SAVED_LIMIT))}`);
+    lines.push(`${saved.length} of ${total} attachments saved. Not saved: ${clip(escapeMarkdown(list), NOT_SAVED_LIMIT)}`);
   }
   return { name: "Proof", value: clip(lines.join("\n"), FIELD_LIMIT), inline: false };
 }

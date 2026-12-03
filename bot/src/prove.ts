@@ -148,19 +148,17 @@ const MAX_FOLLOW_UPS = 20;
  * True only once Discord has said the limit is reached.
  */
 export async function useUpFollowUps(api: DiscordApi, appId: string, token: string): Promise<boolean> {
-  const posted: string[] = [];
-  let used = false;
   try {
-    for (let i = 0; i < MAX_FOLLOW_UPS && !used; i++) {
+    for (let i = 0; i < MAX_FOLLOW_UPS; i++) {
       const id = await api.followUp(appId, token);
-      if (id === "limit") used = true;
-      else posted.push(id);
+      if (id === "limit") return true;
+      // Deleted at once, so at most one hidden message shows at a time, in place of "thinking".
+      await api.deleteFollowUp(appId, token, id).catch(logError);
     }
   } catch (error) {
     logError(error);
   }
-  for (const id of posted) await api.deleteFollowUp(appId, token, id).catch(logError);
-  return used;
+  return false;
 }
 
 /**

@@ -230,7 +230,8 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
 test("once the token's follow-ups are used up, the file is sent at once", async () => {
   const { api, calls, options, followUps } = recordingApi(false, [], 2);
   await deliverProof(api, request, options());
-  assert.deepEqual(followUps, ["post f0", "post f1", "limit", "delete f0", "delete f1"]);
+  // Each one is deleted before the next, so only one shows at a time.
+  assert.deepEqual(followUps, ["post f0", "delete f0", "post f1", "delete f1", "limit"]);
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);

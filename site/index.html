@@ -958,7 +958,7 @@ function channelHeader({ guildId, channelId, threadId, parent, name, info }) {
   const titleNode = el("span", { className: "title" }, title);
   const lead = person ? avatar(person) : icon(threadId ? "thread" : guildId ? "hash" : "at");
   if (person) { asUser(lead, person); asUser(titleNode, person); titleNode.classList.add("person"); }
-  const topic = "Only proven messages. Others may sit between them.";
+  const topic = "There may be unproven messages between these";
   const node = el("div", { className: "channel" }, lead, titleNode, tipped(el("span", { className: "topic" }, topic), topic));
   node.oncontextmenu = (e) => {
     e.preventDefault();

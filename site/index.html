@@ -121,7 +121,12 @@
   .sticker { display: block; width: 160px; height: 160px; object-fit: contain; margin-top: 4px; }
   .att { margin-top: 6px; max-width: 400px; }
   .media { display: block; max-width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; background: var(--d-2); }
-  canvas.media, img.media.mine { cursor: default; }
+  canvas.media { cursor: default; }
+  .viewer { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgb(0 0 0 / .85); }
+  .viewer img { max-width: calc(100vw - 32px); max-height: calc(100vh - 96px); border-radius: 4px; cursor: default; }
+  .viewer .bar { display: flex; gap: 16px; font-size: 14px; }
+  .viewer .bar button { font: inherit; color: #fff; opacity: .7; background: none; border: 0; padding: 0; cursor: pointer; }
+  .viewer .bar button:hover { opacity: 1; text-decoration: underline; }
   .filecard { background: var(--d-2); border: 1px solid var(--d-3); border-radius: 8px; padding: 16px; }
   .att .media + .filecard { margin-top: 8px; }
   .filecard.over { border-color: var(--d-link); }
@@ -133,6 +138,12 @@
   .filecard .compare { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--d-icon); cursor: pointer; }
   .filecard .compare:hover { color: var(--d-head); background: var(--d-tool); }
   .filecard .compare .ic svg { width: 22px; height: 22px; }
+  .source { display: inline-flex; align-items: center; gap: 4px; color: var(--d-muted); font-size: 12px; line-height: 16px; cursor: default; }
+  .source .ic svg { width: 13px; height: 13px; }
+  .filecard .result { margin: 12px 0 0 38px; padding-top: 10px; border-top: 1px solid var(--d-3); }
+  .filecard .result .tags { margin: 6px 0 0; }
+  .filecard .result .vdiff, .filecard .result .vthumb { margin-left: 0; }
+  #files .atts .source { margin-left: 4px; padding-right: 8px; border-right: 1px solid var(--line); }
   .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 38px; }
   .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; line-height: 18px; cursor: default;
     background: var(--d-3); color: var(--d-muted); }
@@ -447,8 +458,8 @@ function fileRow(entry) {
       row.append(el("ul", { className: "atts" }, ...attachments.map((a) => {
         const check = dropped.get(a.id);
         const status = tagRow(a, check, botHashes.get(a.id));
-        if (!check) status.append(el("span", { className: "dim" }, "Not checked"));
-        return el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), status);
+        if (!check) status.append(el("span", { className: "dim" }, loadErrors.has(a.id) ? `Not checked: ${loadErrors.get(a.id)}` : fetched.has(a.id) ? "Loading from Discord" : "Not checked"));
+        return el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), sourceLabel(check), status);
       })));
     }
   }
@@ -1118,22 +1129,41 @@ const AUTO_LOAD_BYTES = 25 * 1024 * 1024;
 
 // Downloads each attachment from the Discord link in the signed data and checks it like a chosen file.
 // The link stops working once it expires (about a day) or the message is deleted; then the preview stays.
-async function loadFromDiscord(a) {
-  if (fetched.has(a.id) || dropped.has(a.id) || !(a.size <= AUTO_LOAD_BYTES)) return;
+const loadErrors = new Map(); // attachment ID -> why it couldn't be loaded from its link
+let loadQueue = Promise.resolve();
+function loadFromDiscord(a) {
+  if (fetched.has(a.id) || dropped.has(a.id)) return;
   fetched.add(a.id);
-  let url;
-  try { url = new URL(a.url); } catch { return; }
-  if (url.protocol !== "https:" || !["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)) return;
-  try {
-    const response = await fetch(url, { referrerPolicy: "no-referrer", credentials: "omit" });
-    if (!response.ok) return;
-    const blob = await response.blob();
-    const file = new File([blob], a.filename, { type: blob.type });
-    if (dropped.has(a.id)) return;
-    dropped.set(a.id, await compare(a, file, true));
-    renderMessages();
-  } catch {}
+  // One at a time, so Discord doesn't refuse a burst of downloads.
+  loadQueue = loadQueue.then(() => loadOne(a));
 }
+
+async function loadOne(a) {
+  const fail = (reason) => { loadErrors.set(a.id, reason); render(); };
+  if (!(a.size <= AUTO_LOAD_BYTES)) return fail("Too big to load automatically");
+  let url;
+  try { url = new URL(a.url); } catch { return fail("No link in the proof"); }
+  if (url.protocol !== "https:" || !["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)) return fail("Link isn't on Discord");
+  let reason = "Couldn't reach Discord";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    if (dropped.has(a.id)) return;
+    try {
+      const response = await fetch(url, { referrerPolicy: "no-referrer", credentials: "omit" });
+      if (response.status === 404 || response.status === 403) return fail("Link expired or the message was deleted");
+      if (!response.ok) { reason = `Discord answered ${response.status}`; continue; }
+      const blob = await response.blob();
+      if (dropped.has(a.id)) return;
+      loadErrors.delete(a.id);
+      dropped.set(a.id, await compare(a, new File([blob], a.filename, { type: blob.type }), true));
+      return render();
+    } catch {
+      reason = "Couldn't reach Discord";
+    }
+  }
+  fail(reason);
+}
+
 function bytesText(n) {
   const units = ["bytes", "KB", "MB", "GB"];
   let size = Number(n), i = 0;
@@ -1167,7 +1197,7 @@ function attachment(a) {
   const pick = async (file) => {
     if (!file) return;
     dropped.set(a.id, await compare(a, file));
-    renderMessages();
+    render();
   };
   input.onchange = () => pick(input.files[0]);
 
@@ -1175,7 +1205,7 @@ function attachment(a) {
   // until a file with the bytes the bot hashed is chosen, which then takes its place.
   let main = a.placeholder && a.width && a.height ? placeholder(a) : null;
   if (check?.image && (check.exact || check.fromDiscord)) {
-    const shown = el("img", { className: "media mine", alt: a.filename, src: check.image.src });
+    const shown = el("img", { className: "media", alt: a.filename, src: check.image.src, onclick: (e) => { e.stopPropagation(); viewImage(check.image.src, a.filename, check.file); } });
     main = a.width && a.height ? fitted(shown, a.width, a.height) : shown;
   }
 
@@ -1183,7 +1213,7 @@ function attachment(a) {
     el("div", { className: "top" }, icon("file"),
       el("div", { className: "meta" },
         el("div", { className: "fname" }, a.filename),
-        el("div", { className: "fsize" }, check?.fromDiscord ? `${bytesText(a.size)}, loaded from Discord` : bytesText(a.size))),
+        el("div", { className: "fsize" }, bytesText(a.size))),
       check && tipped(el("button", { className: "compare", type: "button", ariaLabel: "Download", onclick: () => save(check.file, a.filename) }, icon("download")), "Download"),
       tipped(el("button", { className: "compare", type: "button", ariaLabel: "Compare a file", onclick: () => input.click() }, icon("upload")), "Compare a file"),
       input),
@@ -1195,6 +1225,26 @@ function attachment(a) {
   node.ondragleave = () => card.classList.remove("over");
   node.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); card.classList.remove("over"); pick(e.dataTransfer.files[0]); };
   return node;
+}
+
+// Where the checked file came from, kept apart from the results.
+const sourceLabel = (check) => check && tipped(el("span", { className: "source" },
+  icon(check.fromDiscord ? "link" : "upload"), check.fromDiscord ? "From Discord" : "Uploaded by you"),
+  check.fromDiscord ? "Downloaded by this page from the link in the proof" : "A file you chose");
+
+// The larger view Discord opens when an image is clicked. The image stays in the page and is never opened as its own document.
+function viewImage(src, name, file) {
+  const node = el("div", { className: "viewer", role: "dialog", ariaLabel: name },
+    el("img", { src, alt: name, onclick: (e) => e.stopPropagation() }),
+    el("div", { className: "bar" },
+      el("button", { type: "button", onclick: (e) => { e.stopPropagation(); save(file, name); } }, "Download"),
+      el("button", { type: "button", onclick: closeFloating }, "Close")));
+  node.onclick = closeFloating;
+  const restore = document.activeElement;
+  closeFloating();
+  document.body.append(node);
+  floating = { node, restore };
+  node.querySelector("button").focus({ preventScroll: true });
 }
 
 // One tag for Discord's signed details and one for the bot's signed hash.
@@ -1218,8 +1268,12 @@ function tagRow(a, check, hash) {
 
 function tags(a, check, hash) {
   const row = tagRow(a, check, hash);
-  if (!check) return row.children.length ? row : null;
-  const out = el("div", {}, row);
+  if (!check) {
+    if (loadErrors.has(a.id)) row.append(tipped(el("span", { className: "tag" }, icon("alert"), "Couldn't load from Discord"), `${loadErrors.get(a.id)}
+Drop the file here to check it`));
+    return row.children.length ? row : null;
+  }
+  const out = el("div", { className: "result" }, sourceLabel(check), row);
   if (check.differences.length) out.append(el("ul", { className: "vdiff" }, ...check.differences.map((d) => el("li", {}, d))));
   if (check.image && !check.exact && !check.fromDiscord) out.append(el("img", { className: "vthumb", alt: "Your file", src: check.image.src }));
   return out;
@@ -1334,7 +1388,7 @@ addEventListener("drop", (e) => {
   $("drop").classList.remove("over");
   addFiles([...e.dataTransfer.files]);
 });
-$("clear").onclick = () => { entries.length = 0; loose.length = 0; dropped.clear(); fetched.clear(); keys.clear(); render(); };
+$("clear").onclick = () => { entries.length = 0; loose.length = 0; dropped.clear(); fetched.clear(); loadErrors.clear(); keys.clear(); render(); };
 $("bundle").onclick = () => {
   const proofs = entries.filter((e) => e.status === "verified").map((e) => e.proof);
   save(new Blob([JSON.stringify({ v: 1, proofs }, null, 2)], { type: "application/json" }), "bundle.proof.json");

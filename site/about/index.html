@@ -48,6 +48,7 @@
   <li>Earlier and later edits are not shown unless they were proven too.</li>
   <li>Discord does not sign attachment contents. Their hashes are signed by the bot, so they are only as trustworthy as the bot and its key. Proving them with hardware is planned.</li>
   <li>The hash shows the bytes the bot downloaded when the command was run. The file itself is not in the proof, so keep a copy if you need it.</li>
+  <li>The verifier can load an attachment from Discord only while the link in the proof works, about a day, and while the message still exists. After that, drop your copy on the page or on the attachment.</li>
   <li>Attachments the bot couldn't download, or past 200 MB per message, have no hash.</li>
   <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
   <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>

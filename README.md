@@ -29,7 +29,7 @@ Not proven:
 
 - That no other messages sit between the ones shown
 - What a message said before an earlier edit
-- The bytes of an attachment, by Discord. Only the bot's hash covers them, so it is as trustworthy as the bot and its key. The file itself is not in the proof. You can drop a file on the verifier to compare it with the signed size, type, dimensions and hash. Proving the bytes with hardware is planned
+- The bytes of an attachment, by Discord. Only the bot's hash covers them, so it is as trustworthy as the bot and its key. The file itself is not in the proof. The verifier loads each attachment from the link in the proof while that link works, about a day, and you can drop a file on the page to compare it with the signed size, type, dimensions and hash. Proving the bytes with hardware is planned
 
 ## Running the bot
 

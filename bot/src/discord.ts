@@ -21,7 +21,12 @@ export interface DiscordApi {
   edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile): Promise<void>;
   editReply(applicationId: string, token: string, content: string): Promise<void>;
   deleteReply(applicationId: string, token: string): Promise<void>;
+  /** True only when Discord rejects the interaction token, so it can no longer be used. */
+  tokenRejected(applicationId: string, token: string): Promise<boolean>;
 }
+
+// Invalid Webhook Token and Unknown Webhook. Anything else, including a 404 for a deleted reply, means the token may still work.
+const DEAD_TOKEN_CODES = new Set([50027, 10015]);
 
 export async function request(
   path: string,
@@ -94,6 +99,16 @@ export function discordApi(botToken: string): DiscordApi {
 
     async deleteReply(applicationId, token) {
       await request(`/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
+    },
+
+    async tokenRejected(applicationId, token) {
+      const response = await fetch(`${API}/webhooks/${applicationId}/${token}/messages/@original`, {
+        headers: { "User-Agent": "DiscordBot (https://github.com/ravineclaw/DiscordProverBot, 0.1.0)" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status !== 401 && response.status !== 404) return false;
+      const { code } = (await response.json().catch(() => ({}))) as { code?: number };
+      return code !== undefined && DEAD_TOKEN_CODES.has(code);
     },
   };
 }

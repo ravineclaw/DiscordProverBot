@@ -67,7 +67,11 @@ export function buildProofMessage(
   signedAt: number,
   verifierUrl: string,
   attachments: SaveResult = { saved: [], skipped: [] },
-  { log, fileAt }: { log?: { invoker: User; delivered: boolean }; fileAt?: number } = {},
+  { log, fileAt, fileState = "sent" }: {
+    log?: { invoker: User; delivered: boolean };
+    fileAt?: number;
+    fileState?: "waiting" | "sent" | "failed";
+  } = {},
 ): OutgoingMessage {
   const fields = [
     { name: "Sent", value: `<t:${seconds(message.timestamp)}:f>`, inline: true },
@@ -81,7 +85,10 @@ export function buildProofMessage(
           ...(log.delivered ? [] : [{ name: "DM", value: "Failed", inline: true }]),
         ]
       : []),
-    ...(fileAt ? [{ name: "File", value: `Will be sent <t:${fileAt}:R>`, inline: false }] : []),
+    ...(fileState === "waiting" && fileAt ? [{ name: "File", value: `Will be sent <t:${fileAt}:R>`, inline: false }] : []),
+    ...(fileState === "failed"
+      ? [{ name: "File", value: "Not sent. Discord still accepted the token inside it.", inline: false }]
+      : []),
   ];
 
   const embed = {

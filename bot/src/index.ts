@@ -1,6 +1,6 @@
 import { required } from "./config.ts";
 import { discordApi, downloadFile, fetchApplication } from "./discord.ts";
-import { deliverProof } from "./prove.ts";
+import { deliverProof, PendingLimits } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
 
@@ -14,6 +14,7 @@ if (application.id !== required("DISCORD_APPLICATION_ID")) {
 
 const api = discordApi(botToken);
 const port = Number(process.env.PORT || 3000);
+const limits = new PendingLimits();
 
 createInteractionServer({
   publicKey: publicKeyFromHex(application.verify_key),
@@ -22,5 +23,6 @@ createInteractionServer({
     deliverProof(api, downloadFile, request, {
       verifierUrl: VERIFIER_URL,
       logChannelId: process.env.LOG_CHANNEL_ID || undefined,
+      limits,
     }),
 }).listen(port, "127.0.0.1", () => console.log(`Listening on 127.0.0.1:${port}`));

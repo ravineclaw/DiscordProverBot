@@ -50,7 +50,7 @@ The bot listens on `127.0.0.1` only, so put an HTTPS proxy in front of it. In th
 
 | Path | Contents |
 |---|---|
-| `site/` | Verifier page and about page, published to GitHub Pages on every push to `main` |
+| `site/` | Verifier, guide and about pages, published to GitHub Pages on every push to `main` |
 | `bot/` | Interactions endpoint and DM logic |
 
 ## License

@@ -3,79 +3,77 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>About</title>
-<meta name="description" content="How ProverBot proofs work, what is signed, and the limits.">
+<title>About Message Prover</title>
+<meta name="description" content="What a proof of a Discord message shows, what it leaves out and why you can trust it.">
 <meta property="og:site_name" content="ProverBot">
-<meta property="og:title" content="About the Discord message verifier">
-<meta property="og:description" content="How ProverBot proofs work, what Discord and the bot sign, and the limits.">
+<meta property="og:title" content="About Message Prover">
+<meta property="og:description" content="What a proof of a Discord message shows, what it leaves out and why you can trust it.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://prover.ravineclaw.dev/about/">
 <meta property="og:image" content="https://prover.ravineclaw.dev/logo.png">
 <link rel="icon" href="../logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../logo.png">
 <meta name="theme-color" content="#e8d9b5">
-<style>
-  :root { color-scheme: light dark; }
-  :root[data-theme="light"] { color-scheme: light; }
-  :root[data-theme="dark"] { color-scheme: dark; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: light-dark(#fff, #1e1f22); color: light-dark(#111, #dbdee1); }
-  main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  h2 { font-size: 17px; margin: 28px 0 8px; }
-  a { color: inherit; }
-  li { margin-bottom: 6px; }
-  code, pre { font: 13px ui-monospace, Consolas, monospace; }
-  pre { background: light-dark(#f2f3f5, #2b2d31); padding: 8px 12px; border-radius: 4px; overflow-x: auto; }
-</style>
-<script>
-  try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
-</script>
+<link rel="stylesheet" href="../page.css">
+<script src="../theme.js"></script>
 </head>
 <body>
 <main>
 <h1>About</h1>
-<p><a href="../index.html">Back</a></p>
+<p class="links"><a class="add" href="https://discord.com/oauth2/authorize?client_id=1577902983516127256">Add to Discord</a> <a href="../index.html">Verifier</a> <a href="../guide/index.html">Guide</a> <a href="../about/index.html" aria-current="page">About</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a>
+  <button id="theme" type="button">Theme</button></p>
 
-<h2>How it works</h2>
-<p>Discord signs every command it sends to a bot. When you run "Prove message", that signed data includes the message. The bot sends it to you as a file, and anyone can check the file with Discord's public key. They don't need to trust the bot or this site.</p>
-<p>The file holds the signed details of each attachment, not the attachment itself. The bot also downloads each attachment and signs its SHA-256 hash with its own key. The verifier downloads each attachment from the link in the proof while that link still works, about a day, and checks it. After that, or to check a file you have, drop it on the attachment in the verifier: it compares the size, type and dimensions with Discord's details, and the bytes with the bot's hash.</p>
+<p class="lead">Message Prover is a Discord app for showing that a message is real. A screenshot is easy to fake. A Message Prover proof carries Discord's own signature, so changing the message, its author or its time makes the check fail.</p>
+<p>It is useful when someone else has to rely on what was said, for example in a trade dispute, a report to moderators or an agreement you may need to point back to. For instructions, read the <a href="../guide/index.html">guide</a>.</p>
 
-<h2>Making a proof</h2>
-<ol>
-  <li>Right click a message, or hold it on mobile.</li>
-  <li>Choose Apps, then Prove message.</li>
-  <li>The bot DMs you the message with a .proof.json file.</li>
-  <li>Drop the file on the <a href="../index.html">verifier</a>.</li>
-</ol>
+<h2 id="how">How it works</h2>
+<p>When someone uses an app command, Discord sends the app a request and signs it, so the app can tell that the request really came from Discord. For a command on a message, that request includes the message.</p>
+<p>Message Prover saves the signed request exactly as it arrived and gives it to you as the proof file. The verifier checks the signature with the app's public key, which it gets from Discord. The matching private key belongs to Discord, so neither the bot nor you can produce a signature for a message that was never there.</p>
+<p>This means a proof doesn't depend on the bot's server staying honest or staying online. The check needs only the file and Discord's public key.</p>
 
-<h2>What is signed</h2>
-<p>By Discord: the message text, author and times as they were when the command was run, and attachment details such as name and size.</p>
-<p>By the bot: the SHA-256 hash of each attachment it could download, up to 200 MB per message. The verifier only accepts this bot's key, which is written into the page. Hashes signed by any other key are ignored and only Discord's details are shown.</p>
+<h2 id="proves">What a proof shows</h2>
+<table>
+  <thead><tr><th>Detail</th><th>Who vouches for it</th></tr></thead>
+  <tbody>
+    <tr><td class="say">Message text, author and the times it was sent and edited</td><td>Discord</td></tr>
+    <tr><td class="say">Attachment names, sizes, types and dimensions</td><td>Discord</td></tr>
+    <tr><td class="say">Who asked for the proof, and when</td><td>Discord</td></tr>
+    <tr><td class="say">What is inside each attachment</td><td>Message Prover only</td></tr>
+  </tbody>
+</table>
+<p>Discord does not sign the contents of attachments. To cover them, the bot downloads each one when the proof is made, records its SHA-256 hash and signs that with a key of its own. You are trusting the bot for this part, which you don't have to do for the message. The verifier accepts hashes only from the key written into its source and ignores any other. Checking attachment contents with secure hardware, to reduce that trust, is planned.</p>
+<p>The bot hashes up to 200 MB per message, starting with the smallest files. Files beyond that, or ones it can't download, have no hash.</p>
 
-<h2>Limitations</h2>
+<h2 id="limits">What a proof doesn't show</h2>
 <ul>
-  <li>Only proven messages are shown. Check the original channel for context.</li>
-  <li>Earlier and later edits are not shown unless they were proven too.</li>
-  <li>Discord does not sign attachment contents. Their hashes are signed by the bot, so they are only as trustworthy as the bot and its key. Proving them with hardware is planned.</li>
-  <li>The hash shows the bytes the bot downloaded when the command was run. The file itself is not in the proof, so keep a copy if you need it.</li>
-  <li>The verifier can load an attachment from Discord only while the link in the proof works, about a day, and while the message still exists. After that, drop your copy on the page or on the attachment.</li>
-  <li>Attachments the bot couldn't download, or past 200 MB per message, have no hash.</li>
-  <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
-  <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
-  <li>The file holds a Discord token that stays valid for 15 minutes and can't be cancelled. Before sending the file, the bot uses up everything that token could post, so it can't be misused. If that fails, the file is held back until the token expires.</li>
+  <li><strong>The rest of the conversation.</strong> A true message can mislead without its context. Messages nobody proved may sit between the ones you see.</li>
+  <li><strong>Other versions of the message.</strong> A proof holds the version that existed when it was made. Earlier and later edits appear only if they were proven too.</li>
+  <li><strong>Whether the message still exists.</strong> It may have been edited or deleted since.</li>
+  <li><strong>Who was at the keyboard.</strong> It shows which account sent the message, not which person.</li>
+  <li><strong>Whether what it says is true.</strong> It shows only that it was said.</li>
 </ul>
+<p>The verifier also depends on Discord still publishing the app's key. If the app were deleted or banned, the key might no longer be available and its proofs could not be checked.</p>
+
+<h2 id="token">Why making a proof takes a moment</h2>
+<p>The signed request contains a temporary token that lets the app post replies to your command. It works for 15 minutes and Discord offers no way to cancel it. Since the token is part of what Discord signed, it can't be cut out of the file.</p>
+<p>Discord allows only a few replies for each command, so the bot uses them all up before sending you the file. That is the <strong>Securing proof</strong> count you see. The token then has nothing left it can post. If the bot can't confirm this, it holds the file back until the token has expired.</p>
+<p>Discord sets that limit only when an app is added to a person's account and not to the server. This is why Message Prover can't be added to servers.</p>
+
+<h2 id="privacy">Privacy</h2>
+<p>The bot acts only when someone runs Prove message, and Discord sends it only what that command involves. It sends the proof to the person who ran it. A copy stays on the bot's server only while the file is waiting to be sent, and is deleted afterwards.</p>
+<p>The verifier checks files inside your browser and does not upload them. To do the check and display messages, it contacts Discord for the public key, avatars, other images and linked attachments. It contacts GitHub, which also hosts the site, to compare the page with its source.</p>
 
 <h2 id="check">Checking this site</h2>
-<p>GitHub publishes this site from the <code>site</code> folder of the <a href="https://github.com/ravineclaw/DiscordProverBot">repository</a>, unchanged. The verifier page compares itself with that file and shows the commit at the bottom. That check runs inside the page, so to check without trusting the page, compare the two yourself:</p>
+<p>A verifier is only useful if it does what it claims. GitHub publishes this site unchanged from the <code>site</code> folder of the <a href="https://github.com/ravineclaw/DiscordProverBot">repository</a>, so you can read the code that checks your proofs. The verifier compares itself with that source and shows the result at the bottom of its page.</p>
+<p>A tampered page could fake that result, so you can also compare the two yourself. In a terminal on Linux or in Git Bash on Windows, run:</p>
 <pre>curl -s https://prover.ravineclaw.dev/ | sha256sum
 curl -s https://raw.githubusercontent.com/ravineclaw/DiscordProverBot/main/site/index.html | sha256sum</pre>
-<p>The two lines should match. You can also skip the site: clone the repository and open <code>site/index.html</code> from disk. It works the same way.</p>
+<p>The two lines should be the same. On macOS, use <code>shasum -a 256</code> in place of <code>sha256sum</code>.</p>
+<p>You can also do without this website. Download the repository and open <code>site/index.html</code> from your own disk. It checks proofs the same way.</p>
 
-<h2>Privacy</h2>
-<p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars, custom emoji and the attachments linked in the proof, and GitHub to compare the page with its source.</p>
-
-<h2>Credits</h2>
-<p>Logo: scroll quill by Delapouite from <a href="https://game-icons.net/1x1/delapouite/scroll-quill.html">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, recolored.</p>
+<h2 id="credits">Source and credits</h2>
+<p>The bot and the verifier are open source under the <a href="https://github.com/ravineclaw/DiscordProverBot/blob/main/LICENSE">MIT license</a>.</p>
+<p>The logo is "scroll quill" by Delapouite from <a href="https://game-icons.net/1x1/delapouite/scroll-quill.html">game-icons.net</a>, used under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> and recolored.</p>
 </main>
 </body>
 </html>

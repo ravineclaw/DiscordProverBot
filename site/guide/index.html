@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to use Message Prover</title>
+<meta name="description" content="Make a proof of a Discord message, send it to someone and check it.">
+<meta property="og:site_name" content="ProverBot">
+<meta property="og:title" content="How to use Message Prover">
+<meta property="og:description" content="Make a proof of a Discord message, send it to someone and check it.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://prover.ravineclaw.dev/guide/">
+<meta property="og:image" content="https://prover.ravineclaw.dev/logo.png">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../logo.png">
+<meta name="theme-color" content="#e8d9b5">
+<link rel="stylesheet" href="../page.css">
+<script src="../theme.js"></script>
+</head>
+<body>
+<main>
+<h1>Guide</h1>
+<p class="links"><a class="add" href="https://discord.com/oauth2/authorize?client_id=1577902983516127256">Add to Discord</a> <a href="../index.html">Verifier</a> <a href="../guide/index.html" aria-current="page">Guide</a> <a href="../about/index.html">About</a> <a href="https://github.com/ravineclaw/DiscordProverBot">Source</a>
+  <button id="theme" type="button">Theme</button></p>
+
+<p class="lead">Message Prover turns a Discord message into a proof file. Anyone you send the file to can check that Discord really held that message, with that author, text and time. This guide covers making a proof and checking one.</p>
+<p>You need a Discord account to make a proof. Checking one only needs a web browser.</p>
+
+<ul class="contents">
+  <li><a href="#add">Add Message Prover to Discord</a></li>
+  <li><a href="#make">Make a proof</a></li>
+  <li><a href="#send">Send a proof to someone</a></li>
+  <li><a href="#check">Check a proof</a></li>
+  <li><a href="#attachments">Check attachments</a></li>
+  <li><a href="#conversation">Show several messages together</a></li>
+  <li><a href="#problems">If something goes wrong</a></li>
+</ul>
+
+<h2 id="add">Add Message Prover to Discord</h2>
+<ol>
+  <li>Open <a href="https://discord.com/oauth2/authorize?client_id=1577902983516127256">Add to Discord</a>.</li>
+  <li>Choose to add it to your account. You can then use it in DMs, group chats and servers. It can't be added to a server for everyone, so each person who wants to make proofs adds it themselves.</li>
+  <li>Approve the request.</li>
+</ol>
+
+<h2 id="make">Make a proof</h2>
+<p>A proof records the message as it is at the moment you ask for it. If you think the author might edit or delete it, make the proof first.</p>
+<ol>
+  <li>On a computer, right click the message. On a phone, press and hold it.</li>
+  <li>Choose <strong>Apps</strong>, then <strong>Prove message</strong>.</li>
+</ol>
+<figure>
+  <img class="light" src="img/menu-light.png" width="560" height="328" alt="A Discord message menu with Apps open and Prove message selected." loading="lazy">
+  <img class="dark" src="img/menu-dark.png" width="560" height="328" alt="A Discord message menu with Apps open and Prove message selected." loading="lazy">
+  <figcaption>Prove message is under Apps in the message menu.</figcaption>
+</figure>
+<ol start="3">
+  <li>Wait a few seconds. A status that only you can see, such as <strong>Securing proof 1/6</strong>, counts up while the bot <a href="../about/index.html#token">secures the proof</a>.</li>
+  <li>Open the direct message from the bot. It has a file ending in <code>.proof.json</code> and a copy of the proven message. That file is the proof.</li>
+</ol>
+<figure>
+  <img class="light" src="img/dm-light.png" width="560" height="336" alt="A direct message from the bot with a proof file, the proven message, and Verify and Open message buttons." loading="lazy">
+  <img class="dark" src="img/dm-dark.png" width="560" height="336" alt="A direct message from the bot with a proof file, the proven message, and Verify and Open message buttons." loading="lazy">
+  <figcaption>The bot's direct message. Verify opens the checking page.</figcaption>
+</figure>
+<p>The preview in the direct message is there for convenience. Only the file can be checked.</p>
+
+<h2 id="send">Send a proof to someone</h2>
+<p>Download the <code>.proof.json</code> file from the direct message and send it however you like. Send the file itself, since a screenshot of the bot's message proves nothing. Leave the file unchanged, or it will fail the check.</p>
+<p>Before you send it, know that the file includes the proven message and details about you as the person who asked for the proof, such as your user ID and username. These can't be removed without breaking the proof.</p>
+
+<h2 id="check">Check a proof</h2>
+<ol>
+  <li>Open the <a href="../index.html">verifier</a>.</li>
+  <li>Drop the <code>.proof.json</code> file on the page, or click the box and choose it.</li>
+  <li>Read the result under <strong>Files</strong>.</li>
+</ol>
+<figure>
+  <img class="light plain" src="img/files-light.png" width="760" height="286" alt="The Files list with two proofs marked Verified, who made each one and when, and the checks on one attachment." loading="lazy">
+  <img class="dark plain" src="img/files-dark.png" width="760" height="286" alt="The Files list with two proofs marked Verified, who made each one and when, and the checks on one attachment." loading="lazy">
+  <figcaption>Each file shows its result, who made the proof and when.</figcaption>
+</figure>
+<table>
+  <thead><tr><th>Result</th><th>What it means</th></tr></thead>
+  <tbody>
+    <tr><td class="say">Verified</td><td>Discord signed the contents of this file, and nothing in the signed part has changed since.</td></tr>
+    <tr><td class="say">Failed</td><td>The file is not a proof, or it doesn't match Discord's signature. Don't rely on anything in it. The reason is shown under the file name.</td></tr>
+  </tbody>
+</table>
+<p>Verified messages appear under <strong>Messages</strong>, laid out as they look in Discord. Read the author's username and the time there, and compare them with what you were told. Two accounts can have the same display name, so click the name to see the username and user ID.</p>
+<p>Your files stay in your browser. The page does not upload them.</p>
+
+<h2 id="attachments">Check attachments</h2>
+<p>A proof file does not contain the attached files. It contains their names and sizes, signed by Discord, and usually a fingerprint (a SHA-256 hash) of each one, signed by the bot. The verifier checks a copy of the file against both.</p>
+<p>For about a day after the proof is made, the verifier downloads attachments of up to 25 MB from Discord by itself. After that, or for a larger file, drop your own copy on the attachment. You can also use the upload button on its card.</p>
+<p>If you may need an attachment later, save a copy when you make the proof.</p>
+<table>
+  <thead><tr><th>Label</th><th>What it means</th></tr></thead>
+  <tbody>
+    <tr><td class="say">Matches Discord's signed details</td><td>The size, type and dimensions are the same as Discord's. A different file could share all of these, so look at the next label too.</td></tr>
+    <tr><td class="say">Matches the bot's signed hash</td><td>The file is byte for byte the one the bot downloaded when the proof was made.</td></tr>
+    <tr><td class="say">Differs from Discord's signed details, or Differs from the bot's signed hash</td><td>This is not the same file. It may have been edited, resized or saved again.</td></tr>
+    <tr><td class="say">No hash from the bot</td><td>The bot could not record this file, so its contents can't be confirmed.</td></tr>
+    <tr><td class="say">Couldn't load from Discord</td><td>The link has expired, the message was deleted or the download failed. Drop your copy on the attachment.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="conversation">Show several messages together</h2>
+<p>Make a proof of each message, then drop all the files on the verifier at once. It groups them by channel and puts them in the order they were sent.</p>
+<figure>
+  <img class="light plain" src="img/messages-light.png" width="728" height="655" alt="Two proven messages in a channel named trades, one with an image attachment that matches both checks." loading="lazy">
+  <img class="dark plain" src="img/messages-dark.png" width="728" height="655" alt="Two proven messages in a channel named trades, one with an image attachment that matches both checks." loading="lazy">
+  <figcaption>Two proofs from the same channel, shown as one conversation.</figcaption>
+</figure>
+<p>Only the messages you proved are shown. Others may have been sent between them, so prove the replies and context that matter.</p>
+<ul>
+  <li>To keep the set in one file, click <strong>Download bundle</strong>. The bundle can be checked like any other proof.</li>
+  <li>If you proved a message both before and after it was edited, click <strong>(edited)</strong> to see the earlier version.</li>
+  <li>Right click a message to copy its text or link, open it in Discord, or download its proof.</li>
+</ul>
+
+<h2 id="problems">If something goes wrong</h2>
+<table>
+  <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td class="say">Prove message is missing from Apps</td><td>Check that you <a href="#add">added the app</a>, then restart Discord.</td></tr>
+    <tr><td class="say">Couldn't DM you</td><td>Allow direct messages from the app, then run Prove message again.</td></tr>
+    <tr><td class="say">Too many proofs are waiting</td><td>Wait a few minutes and try again.</td></tr>
+    <tr><td class="say">The direct message says the proof file arrives later</td><td>The bot could not secure the file right away. It sends it in a new message after about 15 minutes, and you don't need to do anything.</td></tr>
+    <tr><td class="say">File not sent</td><td>Run Prove message again.</td></tr>
+    <tr><td class="say">Bad signature</td><td>The file was changed or damaged after the bot sent it. Ask the sender for the original.</td></tr>
+    <tr><td class="say">Paste the key</td><td>The page could not get the app's public key from Discord. Open the link shown in the box, copy the <code>verify_key</code> value and paste it in. Never use a key that someone sent you.</td></tr>
+    <tr><td class="say">This browser can't verify Ed25519</td><td>Update your browser or use a different one.</td></tr>
+  </tbody>
+</table>
+</main>
+</body>
+</html>

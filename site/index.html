@@ -198,6 +198,7 @@
   #files .atts .ic svg { width: 16px; height: 16px; color: var(--dim); }
   #files .atts .aname { font-size: 14px; }
   #files .atts .tags { margin: 0; }
+  #files .atts .also { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex-basis: 100%; padding-left: 24px; }
   footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); }
 </style>
 <script>
@@ -307,7 +308,8 @@ async function addFiles(list) {
   matchLoose();
 }
 
-// Finds the attachment each dropped file belongs to: same bytes as a bot hash, then same name, then same size.
+// Finds the attachment each dropped file belongs to: the same bytes as a bot hash, or, with no hash,
+// the same signed details. A name alone says nothing, so a file that matches nothing stays unmatched.
 async function matchLoose() {
   refreshHashes();
   const attachments = new Map();
@@ -317,11 +319,13 @@ async function matchLoose() {
   let changed = false;
   for (const item of loose.filter((i) => i.state !== "matched")) {
     item.sha ??= await sha256Hex(await item.file.arrayBuffer());
-    const a = all.find((c) => botHashes.get(c.id)?.sha256 === item.sha)
-      ?? all.find((c) => c.filename === item.file.name)
-      ?? all.find((c) => c.size === item.file.size && !botHashes.has(c.id));
-    if (a) {
-      dropped.set(a.id, await compare(a, item.file));
+    let match = all.find((c) => botHashes.get(c.id)?.sha256 === item.sha);
+    for (const c of all) {
+      if (match || botHashes.has(c.id) || c.size !== item.file.size) continue;
+      if (!(await compare(c, item.file)).differences.length) match = c;
+    }
+    if (match) {
+      uploads.set(match.id, await compare(match, item.file));
       item.state = "matched";
     } else item.state = "none";
     changed = true;
@@ -466,10 +470,13 @@ function fileRow(entry) {
     const attachments = allAttachments(entry.message);
     if (attachments.length) {
       row.append(el("ul", { className: "atts" }, ...attachments.map((a) => {
-        const check = dropped.get(a.id);
+        const check = shownCheck(a.id);
         const status = tagRow(a, check, botHashes.get(a.id));
         if (!check) status.append(el("span", { className: "dim" }, loadErrors.has(a.id) ? `Not checked: ${loadErrors.get(a.id)}` : fetched.has(a.id) ? "Loading from Discord" : "Not checked"));
-        return el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), sourceLabel(check), status);
+        const li = el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), sourceLabel(check), status);
+        const other = hiddenUpload(a.id);
+        if (other) li.append(el("div", { className: "also" }, sourceLabel(other), tagRow(a, other, botHashes.get(a.id))));
+        return li;
       })));
     }
   }
@@ -480,9 +487,8 @@ function looseRow(item) {
   return el("li", {},
     el("button", { className: "remove", type: "button", ariaLabel: `Remove ${item.file.name}`,
       onclick: () => { loose.splice(loose.indexOf(item), 1); render(); } }, "Remove"),
-    el("strong", { className: item.state === "none" ? "bad" : "dim" }, item.state === "none" ? "No match" : "Waiting for a proof"),
-    " ", item.file.name,
-    item.state === "none" && el("div", { className: "dim" }, "No attachment in these proofs matches this file"));
+    el("strong", { className: item.state === "none" ? "bad" : "dim" }, item.state === "none" ? "Doesn't match any attachment" : "Waiting for a proof"),
+    " ", item.file.name);
 }
 
 /* ---------- conversation ---------- */
@@ -997,7 +1003,7 @@ function messageNode(record, grouped) {
     const selected = getSelection().toString();
     const anchor = e?.target.closest?.("a[href^='http']");
     const attId = e?.target.closest?.(".att")?.dataset.att;
-    const held = attId && dropped.get(attId);
+    const held = attId && shownCheck(attId);
     const heldName = held && allAttachments(message).concat(snapshot?.attachments ?? []).find((x) => x.id === attId)?.filename;
     return [
       selected && node.contains(getSelection().anchorNode) && { label: "Copy", icon: "copy", action: () => copy(selected) },
@@ -1138,7 +1144,20 @@ function renderMessages() {
 
 /* ---------- attachments ---------- */
 
-const dropped = new Map(); // attachment ID -> { result, image, exact } for a file the user chose
+const uploads = new Map(); // attachment ID -> compare() result for a file the user chose
+const linked = new Map();  // attachment ID -> compare() result for the copy loaded from Discord
+const isRight = (id, c) => Boolean(c) && !c.differences.length && (c.exact || !botHashes.has(id));
+// What an attachment shows: the right file, Discord's copy first, so a wrong upload never replaces it.
+function shownCheck(id) {
+  const fromLink = linked.get(id), mine = uploads.get(id);
+  if (isRight(id, fromLink)) return fromLink;
+  if (isRight(id, mine)) return mine;
+  return fromLink ?? mine;
+}
+// True when the image in the message is this file, not the blurred preview.
+const displayed = (id, c) => c === shownCheck(id) && (isRight(id, c) || c.fromDiscord);
+// The user's file when something else is shown in its place.
+const hiddenUpload = (id) => { const mine = uploads.get(id); return mine && mine !== shownCheck(id) ? mine : undefined; };
 const botHashes = new Map(); // attachment ID -> { sha256, at } from a verified proof
 const fetched = new Set();   // attachment IDs already tried from their link
 const AUTO_LOAD_BYTES = 25 * 1024 * 1024;
@@ -1148,7 +1167,7 @@ const AUTO_LOAD_BYTES = 25 * 1024 * 1024;
 const loadErrors = new Map(); // attachment ID -> why it couldn't be loaded from its link
 let loadQueue = Promise.resolve();
 function loadFromDiscord(a) {
-  if (fetched.has(a.id) || dropped.has(a.id)) return;
+  if (fetched.has(a.id)) return;
   fetched.add(a.id);
   // One at a time, so Discord doesn't refuse a burst of downloads.
   loadQueue = loadQueue.then(() => loadOne(a));
@@ -1163,15 +1182,13 @@ async function loadOne(a) {
   let reason = "Couldn't reach Discord";
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
-    if (dropped.has(a.id)) return;
     try {
       const response = await fetch(url, { referrerPolicy: "no-referrer", credentials: "omit" });
       if (response.status === 404 || response.status === 403) return fail("Link expired or the message was deleted");
       if (!response.ok) { reason = `Discord answered ${response.status}`; continue; }
       const blob = await response.blob();
-      if (dropped.has(a.id)) return;
       loadErrors.delete(a.id);
-      dropped.set(a.id, await compare(a, new File([blob], a.filename, { type: blob.type }), true));
+      linked.set(a.id, await compare(a, new File([blob], a.filename, { type: blob.type }), true));
       return render();
     } catch {
       reason = "Couldn't reach Discord";
@@ -1207,12 +1224,12 @@ function placeholder(a) {
 }
 
 function attachment(a) {
-  const check = dropped.get(a.id);
+  const check = shownCheck(a.id);
   const hash = botHashes.get(a.id);
   const input = el("input", { type: "file", hidden: true });
   const pick = async (file) => {
     if (!file) return;
-    dropped.set(a.id, await compare(a, file));
+    uploads.set(a.id, await compare(a, file));
     render();
   };
   input.onchange = () => pick(input.files[0]);
@@ -1220,7 +1237,7 @@ function attachment(a) {
   // The file itself isn't in the proof. Images show the blurred preview from the signed data,
   // until a file with the bytes the bot hashed is chosen, which then takes its place.
   let main = a.placeholder && a.width && a.height ? placeholder(a) : null;
-  if (check?.image && (check.exact || check.fromDiscord)) {
+  if (check?.image && displayed(a.id, check)) {
     const shown = el("img", { className: "media", alt: a.filename, src: check.image.src, onclick: (e) => { e.stopPropagation(); viewImage(check.image.src, a.filename, check.file); } });
     main = a.width && a.height ? fitted(shown, a.width, a.height) : shown;
   }
@@ -1233,7 +1250,7 @@ function attachment(a) {
       check && tipped(el("button", { className: "compare", type: "button", ariaLabel: "Download", onclick: () => save(check.file, a.filename) }, icon("download")), "Download"),
       tipped(el("button", { className: "compare", type: "button", ariaLabel: "Compare a file", onclick: () => input.click() }, icon("upload")), "Compare a file"),
       input),
-    tags(a, check, hash));
+    tags(a, check, hash), hiddenUpload(a.id) && result(a, hiddenUpload(a.id), hash));
 
   const node = el("div", { className: "att" }, main, card);
   node.dataset.att = a.id;
@@ -1289,9 +1306,13 @@ function tags(a, check, hash) {
 Drop the file here to check it`));
     return row.children.length ? row : null;
   }
+  return result(a, check, hash, row);
+}
+
+function result(a, check, hash, row = tagRow(a, check, hash)) {
   const out = el("div", { className: "result" }, sourceLabel(check), row);
   if (check.differences.length) out.append(el("ul", { className: "vdiff" }, ...check.differences.map((d) => el("li", {}, d))));
-  if (check.image && !check.exact && !check.fromDiscord) out.append(el("img", { className: "vthumb", alt: "Your file", src: check.image.src }));
+  if (check.image && !displayed(a.id, check)) out.append(el("img", { className: "vthumb", alt: "Your file", src: check.image.src }));
   return out;
 }
 
@@ -1404,7 +1425,7 @@ addEventListener("drop", (e) => {
   $("drop").classList.remove("over");
   addFiles([...e.dataTransfer.files]);
 });
-$("clear").onclick = () => { entries.length = 0; loose.length = 0; dropped.clear(); fetched.clear(); loadErrors.clear(); keys.clear(); render(); };
+$("clear").onclick = () => { entries.length = 0; loose.length = 0; uploads.clear(); linked.clear(); fetched.clear(); loadErrors.clear(); keys.clear(); render(); };
 $("bundle").onclick = () => {
   const proofs = entries.filter((e) => e.status === "verified").map((e) => e.proof);
   save(new Blob([JSON.stringify({ v: 1, proofs }, null, 2)], { type: "application/json" }), "bundle.proof.json");

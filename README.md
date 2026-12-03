@@ -8,7 +8,7 @@ Independently verifiable proofs of Discord messages.
 
 Discord signs every HTTP interaction request with Ed25519. When someone runs the "Prove message" command on a message, the signed request contains that message. The bot sends the raw signed request to that person as a file. Anyone can check the file later using Discord's public key, without trusting the bot, its server or the verifier page.
 
-The bot stores nothing itself. It DMs the proof to the person who ran the command and, if `LOG_CHANNEL_ID` is set, posts a copy with who ran it to that channel.
+The bot DMs the proof to the person who ran the command. It keeps a proof on disk only while waiting to send its file, then deletes it.
 
 Verifier: https://ravineclaw.github.io/DiscordProverBot/
 
@@ -29,7 +29,7 @@ Not proven:
 
 ## Running the bot
 
-Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in. `LOG_CHANNEL_ID` is optional. Then:
+Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in. `INSTANT_USER_IDS` and `PENDING_DIR` are optional. Then:
 
 ```sh
 cd bot

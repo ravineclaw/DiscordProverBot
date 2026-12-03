@@ -55,8 +55,6 @@ export class PendingLimits {
 
 export interface DeliverOptions {
   verifierUrl: string;
-  /** Channel that gets a copy of every proof, with who ran it. */
-  logChannelId?: string;
   limits?: PendingLimits;
   /** Users whose proofs are sent at once, without waiting for the token to expire. */
   instantUserIds?: Set<string>;
@@ -72,7 +70,7 @@ const BUSY = "Too many proofs are waiting. Try again in a few minutes.";
 /**
  * DMs the proof's embed at once, and adds the file only once Discord rejects
  * the interaction token inside it, so a shared file can't be used to act as
- * the bot. The log channel, if set, gets the same with who ran the command.
+ * the bot.
  * A waiting proof is kept in the store, if one is given, so a restart can finish it.
  */
 export async function deliverProof(
@@ -98,8 +96,7 @@ export async function deliverProof(
   }
 }
 
-type Log = { invoker: User; delivered: boolean };
-type Posted = { channel: string; id: string; log?: Log };
+type Posted = { channel: string; id: string };
 
 /** Everything needed to finish a proof after a restart. */
 export interface PendingProof {
@@ -124,8 +121,8 @@ const fileOf = (message: Message, proof: Proof): ProofFile =>
 function builder(p: Omit<PendingProof, "posted">, verifierUrl: string) {
   const signedAt = Number(p.proof.timestamp);
   const fileAt = signedAt + TOKEN_LIFETIME_SECONDS;
-  return (state: "waiting" | "sent" | "failed", log?: Log) =>
-    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, p.saved, { log, fileAt, fileState: state });
+  return (state: "waiting" | "sent" | "failed") =>
+    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, p.saved, { fileAt, fileState: state });
 }
 
 async function post(
@@ -134,12 +131,11 @@ async function post(
   options: DeliverOptions,
   saved: SaveResult,
 ): Promise<void> {
-  const { verifierUrl, logChannelId, store } = options;
+  const { verifierUrl, store } = options;
   const { application_id: appId, token } = interaction;
   const build = builder({ interaction, message, invoker, proof, saved }, verifierUrl);
   // Listed users get the file at once, with a token inside that still works for 15 minutes.
   const instant = options.instantUserIds?.has(invoker.id) ?? false;
-  // Only their own DM gets the file early. The log copy still waits for the token to die.
   const dmFile = instant ? fileOf(message, proof) : undefined;
   let delivered = false;
 
@@ -151,15 +147,6 @@ async function post(
     if (!instant) posted.push({ channel, id });
   } catch (error) {
     logError(error);
-  }
-
-  if (logChannelId) {
-    const log = { invoker, delivered };
-    try {
-      posted.push({ channel: logChannelId, id: await api.send(logChannelId, build("waiting", log)), log });
-    } catch (error) {
-      logError(error);
-    }
   }
 
   await (delivered
@@ -198,22 +185,16 @@ export async function finishProof(api: DiscordApi, pending: PendingProof, option
   if (!dead) console.error(`Interaction ${interaction.id}: token still accepted, file not sent`);
 
   const file = dead ? fileOf(message, proof) : undefined;
-  for (const { channel, id, log } of posted) {
-    const final = build(dead ? "sent" : "failed", log);
-    // Edits don't notify. In the DM the finished proof is sent as a new message and the
-    // waiting one deleted, so the user gets one notification and one message is left.
-    const replace = async () => {
+  const final = build(dead ? "sent" : "failed");
+  for (const { channel, id } of posted) {
+    // Edits don't notify, so the finished proof is sent as a new message and the waiting one
+    // deleted: one notification, one message left. If sending fails, the waiting one is edited.
+    try {
       await api.send(channel, final, file);
       await api.delete(channel, id).catch(logError);
-    };
-    // The log copy is edited in place; if that fails (for example a message in an older
-    // layout that can't be edited into this one), it is replaced instead.
-    const [first, second] = log ? [() => api.edit(channel, id, final, file), replace] : [replace, () => api.edit(channel, id, final, file)];
-    try {
-      await first();
     } catch (error) {
       logError(error);
-      await second().catch(logError);
+      await api.edit(channel, id, final, file).catch(logError);
     }
   }
   try {

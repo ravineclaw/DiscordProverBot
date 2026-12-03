@@ -20,7 +20,6 @@ const idList = (value = "") => new Set(value.split(",").map((id) => id.trim()).f
 
 const options: DeliverOptions = {
   verifierUrl: VERIFIER_URL,
-  logChannelId: process.env.LOG_CHANNEL_ID || undefined,
   instantUserIds: idList(process.env.INSTANT_USER_IDS),
   limits: new PendingLimits(),
   store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),

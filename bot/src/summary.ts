@@ -54,7 +54,6 @@ const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content
 function messageEmbed(
   message: Message,
   attachments: Attachment[],
-  log: { invoker: User; delivered: boolean } | undefined,
   proof: { name: string; value: string; inline: boolean } | undefined,
 ) {
   const { author } = message;
@@ -89,11 +88,6 @@ function messageEmbed(
     const list = others.map((a) => `📎 ${escapeMarkdown(a.filename)} · ${size(a.size)}`).join("\n");
     fields.push({ name: "Attachments", value: clip(list, FIELD_LIMIT), inline: false });
   }
-  if (log) {
-    // Log channel only. A mention can't be faked and pings nobody; clicking it shows Copy User ID.
-    const dm = log.delivered ? "" : "\n-# Their DM failed";
-    fields.push({ name: "Proved by", value: `<@${log.invoker.id}> @${escapeMarkdown(log.invoker.username)}${dm}`, inline: true });
-  }
   if (proof) fields.push(proof);
   embed.fields = fields;
 
@@ -127,7 +121,7 @@ function proofField(
 
 /**
  * The proof DM: the message as an embed with the proof's details at the bottom, and links.
- * The file is attached once its token is dead. The log copy adds who ran the command.
+ * The file is attached once its token is dead.
  */
 export function buildProofMessage(
   interaction: Interaction,
@@ -136,11 +130,9 @@ export function buildProofMessage(
   verifierUrl: string,
   attachments: SaveResult = { saved: [], skipped: [] },
   {
-    log,
     fileAt,
     fileState = "sent",
   }: {
-    log?: { invoker: User; delivered: boolean };
     fileAt?: number;
     fileState?: "waiting" | "sent" | "failed";
   } = {},
@@ -149,7 +141,7 @@ export function buildProofMessage(
   const shown = [...(message.attachments ?? []), ...forwarded];
   const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
   return {
-    embeds: [messageEmbed(message, shown, log, proofField(signedAt, attachments, fileState, fileAt))],
+    embeds: [messageEmbed(message, shown, proofField(signedAt, attachments, fileState, fileAt))],
     components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
   };
 }

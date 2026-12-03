@@ -48,6 +48,8 @@ export interface DeliverOptions {
   store?: PendingStore;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
+  /** Temporary follow-up experiment, run before the token is locked. */
+  experiment?: (appId: string, token: string) => Promise<void>;
   /** Pause between the locking follow-ups, so each count can be read. */
   pause?: (ms: number) => Promise<void>;
   /** Hashes the attachments and signs the hashes with the bot's key. Runs while the follow-ups are used up. */
@@ -117,6 +119,7 @@ async function post(
   const { application_id: appId, token } = interaction;
   const hashing = options.hashAttachments?.(message, proof).catch((error) => (logError(error), undefined));
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
+  await options.experiment?.(appId, token).catch(logError);
   const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
   const attachmentHashes = await hashing;
   if (attachmentHashes) proof = { ...proof, attachment_hashes: attachmentHashes };

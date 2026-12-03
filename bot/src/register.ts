@@ -1,11 +1,12 @@
 import { required } from "./config.ts";
 import { request } from "./discord.ts";
 
-// Message command, for guild and user installs, in servers, bot DMs and other DMs.
+// Message command for user installs only, in servers, bot DMs and other DMs. A server install
+// has no follow-up limit, so the token in a proof couldn't be locked there.
 const command = {
   name: "Prove message",
   type: 3,
-  integration_types: [0, 1],
+  integration_types: [1],
   contexts: [0, 1, 2],
 };
 

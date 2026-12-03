@@ -121,14 +121,23 @@
   .sticker { display: block; width: 160px; height: 160px; object-fit: contain; margin-top: 4px; }
   .att { margin-top: 6px; max-width: 432px; }
   .media { display: block; max-width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; background: var(--d-2); }
-  canvas.media { cursor: default; }
+  canvas.media, img.media.mine { cursor: default; }
   .filecard { display: flex; align-items: center; gap: 8px; padding: 16px; background: var(--d-2); border: 1px solid var(--d-3); border-radius: 8px; }
   .filecard > .ic svg { width: 30px; height: 40px; color: var(--d-link); }
   .filecard .meta { flex: 1; min-width: 0; }
   .filecard .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .filecard .fsize { color: var(--d-muted); font-size: 12px; }
-  .vnote { font-size: 12px; line-height: 16px; margin-top: 4px; color: var(--d-muted); }
-  .vnote img { display: block; max-width: 160px; max-height: 120px; margin-top: 4px; border-radius: 4px; }
+  .vmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 4px; color: var(--d-muted); font-size: 12px; line-height: 16px; }
+  .vmeta .fname { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vmeta .hashed { display: inline-flex; align-items: center; gap: 3px; cursor: default; }
+  .vmeta .hashed .ic svg { width: 12px; height: 12px; }
+  .vmeta .compare { margin-left: auto; font-size: 12px; }
+  .vcheck { margin-top: 6px; font-size: 13px; line-height: 18px; }
+  .vstatus { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+  .vstatus .ic svg { width: 16px; height: 16px; }
+  .vstatus.ok { color: var(--d-ok); } .vstatus.bad { color: var(--d-bad); } .vstatus.warn { color: var(--d-warn); }
+  .vdiff { margin: 2px 0 0 20px; color: var(--d-muted); font-size: 12px; }
+  .vthumb { display: block; max-width: 160px; max-height: 120px; margin-top: 6px; border-radius: 4px; }
   .linkish { font: inherit; color: var(--d-link); background: none; border: 0; padding: 0; cursor: pointer; }
   .linkish:hover { text-decoration: underline; }
 
@@ -439,6 +448,10 @@ const ICONS = {
   hash: '<path d="M10 3 8 21M16 3l-2 18M4 9h17M3 15h17"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
   thread: '<path d="M4 5h16v10H9l-5 4z"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  cross: '<path d="M6 6l12 12M18 6L6 18"/>',
+  alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
 };
 const icon = (name) => el("span", { className: "ic", ariaHidden: "true",
   innerHTML: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>` });
@@ -1066,60 +1079,67 @@ function fileCard(a) {
 }
 
 function attachment(a) {
-  const { result, image, exact } = dropped.get(a.id) ?? {};
+  const check = dropped.get(a.id);
+  const hash = botHashes.get(a.id);
   const input = el("input", { type: "file", hidden: true });
-  input.onchange = async () => {
-    if (!input.files[0]) return;
-    dropped.set(a.id, await compare(a, input.files[0]));
+  const pick = async (file) => {
+    if (!file) return;
+    dropped.set(a.id, await compare(a, file));
     renderMessages();
   };
+  input.onchange = () => pick(input.files[0]);
   // The file itself isn't in the proof. Images show the blurred preview from the signed data,
   // until a file with the bytes the bot hashed is chosen, which then takes its place.
   let main = a.placeholder && a.width && a.height ? placeholder(a) : null;
-  if (exact && image) {
-    const shown = el("img", { className: "media", alt: a.filename, src: image.src, onclick: () => open(image.src, "_blank") });
-    main = tipped(a.width && a.height ? fitted(shown, a.width, a.height) : shown, "Your file, same bytes the bot downloaded");
+  if (check?.exact && check.image) {
+    const shown = el("img", { className: "media mine", alt: a.filename, src: check.image.src });
+    main = a.width && a.height ? fitted(shown, a.width, a.height) : shown;
   }
-  const node = el("div", { className: "att" }, main ?? fileCard(a),
-    el("div", { className: "vnote" },
-      main && el("div", {}, `${a.filename}, ${bytesText(a.size)}`),
-      botHashes.has(a.id) && tipped(el("div", {}, "SHA-256 signed by the bot"), botHashes.get(a.id).sha256),
-      result,
-      el("button", { className: "linkish", type: "button", onclick: () => input.click() }, "Compare a file"), input));
+
+  const sep = () => el("span", { className: "sep", ariaHidden: "true" }, "·");
+  const meta = el("div", { className: "vmeta" },
+    main && el("span", { className: "fname" }, a.filename), main && sep(), main && el("span", {}, bytesText(a.size)), main && hash && sep(),
+    hash && tipped(el("span", { className: "hashed" }, icon("shield"), "Hash signed"), `SHA-256 signed by the bot: ${hash.sha256}`),
+    el("button", { className: "linkish compare", type: "button", onclick: () => input.click() }, check ? "Compare another" : "Compare file"), input);
+
+  const node = el("div", { className: "att" }, main ?? fileCard(a), meta, check && checkResult(check, hash));
   node.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); };
-  node.ondrop = async (e) => {
-    e.preventDefault(); e.stopPropagation();
-    if (!e.dataTransfer.files[0]) return;
-    dropped.set(a.id, await compare(a, e.dataTransfer.files[0]));
-    renderMessages();
-  };
+  node.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); pick(e.dataTransfer.files[0]); };
   return node;
 }
 
-// Checks a file the user chose against the signed details.
+// One line for the outcome, then only the details that differ.
+function checkResult({ exact, image, differences }, hash) {
+  const line = (kind, name, text, tip) => {
+    const node = el("div", { className: `vstatus ${kind}` }, icon(name), text);
+    return tip ? tipped(node, tip) : node;
+  };
+  const out = el("div", { className: "vcheck" });
+  if (exact) out.append(line("ok", "check", "Same file the bot downloaded", `Hashed ${when(hash.at * 1000)}`));
+  else if (hash || differences.length) out.append(line("bad", "cross", "Different file"));
+  else out.append(line("warn", "alert", "Size, type and dimensions match"), el("ul", { className: "vdiff" }, el("li", {}, "No hash from the bot, so the bytes aren't checked")));
+  if (differences.length) out.append(el("ul", { className: "vdiff" }, ...differences.map((d) => el("li", {}, d))));
+  if (image && !exact) out.append(el("img", { className: "vthumb", alt: "Your file", src: image.src }));
+  return out;
+}
+
+// Checks a file the user chose against the signed details and the bot's hash.
 async function compare(a, file) {
-  const url = URL.createObjectURL(file);
   const image = await new Promise((resolve) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.src = url;
+    img.src = URL.createObjectURL(file);
   });
-  const row = (label, signed, actual) => el("div", { className: signed === actual ? "ok" : "bad" },
-    signed === actual ? `${label} match${label.endsWith("s") ? "" : "es"}` : `${label} differ${label.endsWith("s") ? "" : "s"} (signed ${signed}, yours ${actual})`);
-  const result = el("div", {}, row("Size", a.size, file.size));
-  if (a.content_type) result.append(row("Type", a.content_type.split(";")[0], file.type));
-  if (a.width && a.height) result.append(row("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image"));
+  const differences = [];
+  const differ = (label, signed, actual) => { if (signed !== actual) differences.push(`${label}: signed ${signed}, yours ${actual}`); };
+  differ("Size", bytesText(a.size), bytesText(file.size));
+  if (a.content_type) differ("Type", a.content_type.split(";")[0], file.type || "unknown");
+  if (a.width && a.height) differ("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image");
+  if (a.size !== file.size && !differences.length) differences.push(`Size: signed ${a.size} bytes, yours ${file.size} bytes`);
   const hash = botHashes.get(a.id);
   const exact = Boolean(hash) && (await sha256Hex(await file.arrayBuffer())) === hash.sha256;
-  if (hash) {
-    result.append(el("div", { className: exact ? "ok" : "bad" },
-      exact ? `Same bytes the bot downloaded ${when(hash.at * 1000)}` : "Not the file the bot downloaded"));
-  }
-  // A matching image replaces the preview, so it isn't repeated here.
-  if (image && !exact) result.append(image);
-  if (!hash) result.append(el("div", { className: "warn" }, "Fine details not cryptographically verified"));
-  return { result, image, exact };
+  return { image, exact, differences };
 }
 
 // ThumbHash decoder, after https://github.com/evanw/thumbhash (MIT, Evan Wallace).

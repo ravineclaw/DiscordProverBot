@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { required } from "./config.ts";
-import { discordApi, downloadFile, fetchApplication } from "./discord.ts";
+import { discordApi, fetchApplication } from "./discord.ts";
 import { fileStore } from "./pending.ts";
 import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
@@ -31,5 +31,5 @@ if (resumed) console.log(`Resumed ${resumed} waiting proofs`);
 createInteractionServer({
   publicKey: publicKeyFromHex(application.verify_key),
   publicKeyHex: application.verify_key,
-  prove: (request) => deliverProof(api, downloadFile, request, options),
+  prove: (request) => deliverProof(api, request, options),
 }).listen(port, "127.0.0.1", () => console.log(`Listening on 127.0.0.1:${port}`));

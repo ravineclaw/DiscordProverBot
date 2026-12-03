@@ -1,12 +1,10 @@
 import type { OutgoingMessage } from "./discord.ts";
-import type { SaveResult } from "./proof.ts";
 import type { Attachment, Interaction, Message, User } from "./types.ts";
 
 export const TOKEN_LIFETIME_SECONDS = 15 * 60;
 export const DESCRIPTION_LIMIT = 4096;
 /** Discord refuses an embed whose text adds up to more than this. */
 export const EMBED_LIMIT = 6000;
-const NOT_SAVED_LIMIT = 300;
 const FIELD_LIMIT = 1024;
 const BLURPLE = 0x5865f2;
 
@@ -102,19 +100,12 @@ function messageEmbed(
 
 /** The proof's own details, last in the embed so they stay apart from the message. */
 function proofField(
-  signedAt: number,
-  { saved, skipped }: SaveResult,
   fileState: "waiting" | "sent" | "failed",
   fileAt: number | undefined,
 ) {
   const lines: string[] = [];
   if (fileState === "waiting" && fileAt) lines.push(`Arrives <t:${fileAt}:R>`);
   if (fileState === "failed") lines.push("File not sent. Discord still accepted the token inside it.");
-  const total = saved.length + skipped.length;
-  if (total && saved.length < total) {
-    const list = skipped.map((s) => `${s.filename} (${s.reason})`).join(", ");
-    lines.push(`${saved.length} of ${total} attachments saved. Not saved: ${clip(escapeMarkdown(list), NOT_SAVED_LIMIT)}`);
-  }
   if (!lines.length) return undefined;
   return { name: "Proof file", value: clip(lines.join("\n"), FIELD_LIMIT), inline: false };
 }
@@ -128,7 +119,6 @@ export function buildProofMessage(
   message: Message,
   signedAt: number,
   verifierUrl: string,
-  attachments: SaveResult = { saved: [], skipped: [] },
   {
     fileAt,
     fileState = "sent",
@@ -141,7 +131,7 @@ export function buildProofMessage(
   const shown = [...(message.attachments ?? []), ...forwarded];
   const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
   return {
-    embeds: [messageEmbed(message, shown, proofField(signedAt, attachments, fileState, fileAt))],
+    embeds: [messageEmbed(message, shown, proofField(fileState, fileAt))],
     components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
   };
 }

@@ -125,24 +125,6 @@ export function discordApi(botToken: string): DiscordApi {
   };
 }
 
-/** Downloads a file, refusing anything larger than maxBytes. */
-export async function downloadFile(url: string, maxBytes: number): Promise<Buffer> {
-  const response = await fetch(url, {
-    headers: { "User-Agent": "DiscordBot (https://github.com/ravineclaw/DiscordProverBot, 0.1.0)" },
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!response.ok || !response.body) throw new Error(`Download failed: ${response.status}`);
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    // Leaving the loop by throwing cancels the rest of the download.
-    if (size > maxBytes) throw new Error(`Download is larger than ${maxBytes} bytes`);
-    chunks.push(Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
-}
-
 export async function fetchApplication(botToken: string): Promise<{ id: string; verify_key: string }> {
   const response = await request("/applications/@me", {}, botToken);
   return (await response.json()) as { id: string; verify_key: string };

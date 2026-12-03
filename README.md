@@ -25,7 +25,7 @@ Not proven:
 
 - That no other messages sit between the ones shown
 - What a message said before an earlier edit
-- The bytes of an attachment. The bot saves a copy of each attachment in the proof file, up to Discord's 10 MiB upload limit, but Discord does not sign those copies. The verifier checks them against the signed size and dimensions only. Proving the bytes with hardware is planned
+- The bytes of an attachment. The proof holds only the signed details. You can drop a file on the verifier to compare it with the signed size, type and dimensions. Proving the bytes with hardware is planned
 
 ## Running the bot
 

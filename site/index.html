@@ -125,7 +125,6 @@
   .filecard .meta { flex: 1; min-width: 0; }
   .filecard .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .filecard .fsize { color: var(--d-muted); font-size: 12px; }
-  .discord .filecard .dl { color: var(--d-icon); }
   .vnote { font-size: 12px; line-height: 16px; margin-top: 4px; color: var(--d-muted); }
   .vnote img { display: block; max-width: 160px; max-height: 120px; margin-top: 4px; border-radius: 4px; }
   .linkish { font: inherit; color: var(--d-link); background: none; border: 0; padding: 0; cursor: pointer; }
@@ -156,8 +155,6 @@
   .dpop .pid { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-family: Consolas, monospace; }
   .dpop .pid button { color: var(--d-icon); background: none; border: 0; padding: 2px; cursor: pointer; }
   .dpop .pid button:hover { color: var(--d-head); }
-  .dlight { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: rgb(0 0 0 / .85); cursor: zoom-out; }
-  .dlight img { max-width: 90vw; max-height: 90vh; border-radius: 4px; }
   .dtoast { position: fixed; z-index: 102; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 16px; border-radius: 4px; background: var(--d-float); color: var(--d-text); box-shadow: 0 0 0 1px var(--d-edge), 0 8px 16px rgb(0 0 0 / .24); font-size: 14px; font-weight: 500; }
   #theme { margin-left: auto; }
   #files .remove { float: right; margin-left: 8px; }
@@ -217,7 +214,6 @@ const session = {
 
 /* ---------- reading files ---------- */
 
-const attachmentsOf = (m) => [...(m.attachments ?? []), ...(m.message_snapshots ?? []).flatMap((s) => s?.message?.attachments ?? [])];
 
 function parseProof(file, proof) {
   const entry = { file, proof, status: "failed", reason: "" };
@@ -235,11 +231,6 @@ function parseProof(file, proof) {
     if (proof.application_id !== undefined && proof.application_id !== interaction.application_id) {
       throw "Application ID does not match";
     }
-    // Saved copies are not signed. Only those named in the signed body are kept, and their details come from it.
-    const signed = new Set(attachmentsOf(message).map((a) => a.id));
-    entry.saved = new Map((Array.isArray(proof.attachments) ? proof.attachments : [])
-      .filter((s) => signed.has(s?.id) && typeof s.data_b64 === "string")
-      .map((s) => [s.id, s.data_b64]));
     Object.assign(entry, { interaction, message, appId: interaction.application_id, status: "waiting" });
   } catch (error) {
     entry.reason = typeof error === "string" ? error : "Could not read this proof";
@@ -487,13 +478,6 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function lightbox(src, alt) {
-  const node = el("div", { className: "dlight", onclick: closeFloating }, el("img", { src, alt }));
-  closeFloating();
-  document.body.append(node);
-  floating = { node, restore: document.activeElement };
-}
-
 const tip = el("div", { className: "dtip dfloat", role: "tooltip", hidden: true });
 document.body.append(tip);
 function showTip(target) {
@@ -518,7 +502,7 @@ addEventListener("pointerdown", (e) => {
   if (floating && !floating.node.contains(e.target)) closeFloating();
 }, true);
 addEventListener("keydown", (e) => { if (e.key === "Escape") { tip.hidden = true; closeFloating(); } });
-addEventListener("scroll", () => { tip.hidden = true; if (floating?.node.className.includes("dlight")) return; closeFloating(); }, true);
+addEventListener("scroll", () => { tip.hidden = true; closeFloating(); }, true);
 addEventListener("resize", closeFloating);
 
 /* ---------- people ---------- */
@@ -1008,36 +992,6 @@ function renderMessages() {
 /* ---------- attachments ---------- */
 
 const dropped = new Map(); // attachment ID -> result node for a file the user chose
-const checked = new Map(); // attachment ID -> result node for the copy saved in a proof, null while checking
-const copies = new Map();  // attachment ID -> object URLs for the saved copy
-const RASTER = /^image\/(png|jpeg|gif|webp|avif)$/;
-const typeOf = (a) => a.content_type?.split(";")[0].trim().toLowerCase() || "application/octet-stream";
-
-function savedCopy(id) {
-  return entries.find((e) => e.status === "verified" && e.saved?.has(id))?.saved.get(id);
-}
-
-function checkSaved(a) {
-  const data = savedCopy(a.id);
-  if (!data || checked.has(a.id)) return;
-  checked.set(a.id, null);
-  let bytes;
-  try { bytes = b64Bytes(data); } catch {
-    checked.set(a.id, el("div", { className: "bad" }, "Saved copy is unreadable"));
-    return;
-  }
-  const type = typeOf(a);
-  copies.set(a.id, {
-    view: RASTER.test(type) ? URL.createObjectURL(new Blob([bytes], { type })) : null,
-    // Downloaded as plain bytes so the browser never opens it as a page.
-    download: URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" })),
-  });
-  compare(a, new Blob([bytes], { type }), true).then((node) => {
-    checked.set(a.id, node);
-    renderMessages();
-  });
-}
-
 function bytesText(n) {
   const units = ["bytes", "KB", "MB", "GB"];
   let size = Number(n), i = 0;
@@ -1064,35 +1018,27 @@ function placeholder(a) {
   }
 }
 
-function fileCard(a, saved) {
+function fileCard(a) {
   return el("div", { className: "filecard" }, icon("file"),
     el("div", { className: "meta" },
-      el("div", { className: "fname" }, saved ? el("a", { href: saved.download, download: a.filename }, a.filename) : a.filename),
-      el("div", { className: "fsize" }, bytesText(a.size))),
-    saved && tipped(el("a", { className: "dl", href: saved.download, download: a.filename, ariaLabel: `Download ${a.filename}` }, icon("download")), "Download"));
+      el("div", { className: "fname" }, a.filename),
+      el("div", { className: "fsize" }, bytesText(a.size))));
 }
 
 function attachment(a) {
-  checkSaved(a);
-  const saved = copies.get(a.id);
-  const result = dropped.get(a.id) ?? checked.get(a.id);
+  const result = dropped.get(a.id);
   const input = el("input", { type: "file", hidden: true });
   input.onchange = async () => {
     if (!input.files[0]) return;
     dropped.set(a.id, await compare(a, input.files[0]));
     renderMessages();
   };
-  let main = null;
-  if (saved?.view && a.width && a.height) {
-    main = fitted(el("img", { className: "media", src: saved.view, alt: a.filename }), a.width, a.height);
-    main.onclick = () => lightbox(saved.view, a.filename);
-  } else if (!saved && a.placeholder && a.width && a.height) {
-    main = placeholder(a);
-  }
-  const node = el("div", { className: "att" }, main ?? fileCard(a, saved),
+  // The file itself isn't in the proof. Images show the blurred preview from the signed data.
+  const main = a.placeholder && a.width && a.height ? placeholder(a) : null;
+  const node = el("div", { className: "att" }, main ?? fileCard(a),
     el("div", { className: "vnote" },
       main && el("div", {}, `${a.filename}, ${bytesText(a.size)}`),
-      result ?? (saved ? null : el("div", {}, "No saved copy")),
+      result,
       el("button", { className: "linkish", type: "button", onclick: () => input.click() }, "Compare a file"), input));
   node.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); };
   node.ondrop = async (e) => {
@@ -1104,26 +1050,22 @@ function attachment(a) {
   return node;
 }
 
-// Checks a file against the signed details. A saved copy takes its type from the signed body, so only a file the user chose has its type compared.
-async function compare(a, file, saved = false) {
+// Checks a file the user chose against the signed details.
+async function compare(a, file) {
   const url = URL.createObjectURL(file);
-  const image = !saved || file.type.startsWith("image/") ? await new Promise((resolve) => {
+  const image = await new Promise((resolve) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = url;
-  }) : null;
-  const whose = saved ? "saved" : "yours";
+  });
   const row = (label, signed, actual) => el("div", { className: signed === actual ? "ok" : "bad" },
-    signed === actual ? `${label} matches` : `${label} differs (signed ${signed}, ${whose} ${actual})`);
+    signed === actual ? `${label} matches` : `${label} differs (signed ${signed}, yours ${actual})`);
   const result = el("div", {}, row("Size", a.size, file.size));
-  if (a.content_type && !saved) result.append(row("Type", a.content_type.split(";")[0], file.type));
-  const triedImage = !saved || file.type.startsWith("image/");
-  if (a.width && a.height && triedImage) result.append(row("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image"));
-  if (image && !saved) result.append(image);
-  result.append(el("div", { className: "warn" }, saved
-    ? "Saved by the bot, not signed by Discord"
-    : "Fine details not cryptographically verified"));
+  if (a.content_type) result.append(row("Type", a.content_type.split(";")[0], file.type));
+  if (a.width && a.height) result.append(row("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image"));
+  if (image) result.append(image);
+  result.append(el("div", { className: "warn" }, "Fine details not cryptographically verified"));
   return result;
 }
 
@@ -1217,7 +1159,7 @@ addEventListener("drop", (e) => {
   $("drop").classList.remove("over");
   addFiles([...e.dataTransfer.files]);
 });
-$("clear").onclick = () => { entries.length = 0; dropped.clear(); checked.clear(); keys.clear(); render(); };
+$("clear").onclick = () => { entries.length = 0; dropped.clear(); keys.clear(); render(); };
 $("bundle").onclick = () => {
   const proofs = entries.filter((e) => e.status === "verified").map((e) => e.proof);
   save(new Blob([JSON.stringify({ v: 1, proofs }, null, 2)], { type: "application/json" }), "bundle.proof.json");

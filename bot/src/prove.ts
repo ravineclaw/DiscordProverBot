@@ -1,10 +1,8 @@
 import type { DiscordApi, ProofFile } from "./discord.ts";
-import { attachmentsOf, proofFileText, saveAttachments, type Download, type Proof, type SaveResult } from "./proof.ts";
+import { proofFileText, type Proof } from "./proof.ts";
 import { buildProofMessage, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
 import type { Interaction, Message, User } from "./types.ts";
 
-/** Discord's upload limit for a bot message without boosts. */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const CHECK_EVERY_MS = 30_000;
 const MAX_CHECKS = 60;
 
@@ -15,19 +13,16 @@ export interface ProveRequest {
   proof: Proof;
 }
 
-/** Caps how many proofs, and how many bytes, are held in memory while their tokens expire. */
+/** Caps how many proofs wait at once while their tokens expire, in total and per person. */
 export class PendingLimits {
   private total = 0;
-  private bytes = 0;
   private readonly perUser = new Map<string, number>();
   private readonly maxTotal: number;
   private readonly maxPerUser: number;
-  private readonly maxBytes: number;
 
-  constructor(maxTotal = 100, maxPerUser = 5, maxBytes = 512 * 1024 * 1024) {
+  constructor(maxTotal = 100, maxPerUser = 5) {
     this.maxTotal = maxTotal;
     this.maxPerUser = maxPerUser;
-    this.maxBytes = maxBytes;
   }
 
   reserve(userId: string): boolean {
@@ -38,15 +33,8 @@ export class PendingLimits {
     return true;
   }
 
-  addBytes(size: number): boolean {
-    if (this.bytes + size > this.maxBytes) return false;
-    this.bytes += size;
-    return true;
-  }
-
-  release(userId: string, size = 0): void {
+  release(userId: string): void {
     this.total--;
-    this.bytes -= size;
     const mine = (this.perUser.get(userId) ?? 1) - 1;
     if (mine > 0) this.perUser.set(userId, mine);
     else this.perUser.delete(userId);
@@ -59,7 +47,6 @@ export interface DeliverOptions {
   /** Users whose proofs are sent at once, without waiting for the token to expire. */
   instantUserIds?: Set<string>;
   store?: PendingStore;
-  maxFileBytes?: number;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
 }
@@ -75,7 +62,6 @@ const BUSY = "Too many proofs are waiting. Try again in a few minutes.";
  */
 export async function deliverProof(
   api: DiscordApi,
-  download: Download,
   { interaction, message, invoker, proof }: ProveRequest,
   options: DeliverOptions,
 ): Promise<void> {
@@ -83,16 +69,10 @@ export async function deliverProof(
   const fail = (text: string) => api.editReply(appId, token, text).catch(logError);
   const { limits } = options;
   if (limits && !limits.reserve(invoker.id)) return fail(BUSY);
-  let held = 0;
   try {
-    const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
-    const saved = await saveAttachments(proof, attachmentsOf(message), download, maxFileBytes);
-    const size = Buffer.byteLength(proofFileText(proof));
-    if (limits && !limits.addBytes(size)) return fail(BUSY);
-    held = size;
-    await post(api, { interaction, message, invoker, proof }, options, saved);
+    await post(api, { interaction, message, invoker, proof }, options);
   } finally {
-    limits?.release(invoker.id, held);
+    limits?.release(invoker.id);
   }
 }
 
@@ -104,7 +84,6 @@ export interface PendingProof {
   message: Message;
   invoker: User;
   proof: Proof;
-  saved: SaveResult;
   posted: Posted[];
 }
 
@@ -122,18 +101,17 @@ function builder(p: Omit<PendingProof, "posted">, verifierUrl: string) {
   const signedAt = Number(p.proof.timestamp);
   const fileAt = signedAt + TOKEN_LIFETIME_SECONDS;
   return (state: "waiting" | "sent" | "failed") =>
-    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, p.saved, { fileAt, fileState: state });
+    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, { fileAt, fileState: state });
 }
 
 async function post(
   api: DiscordApi,
   { interaction, message, invoker, proof }: ProveRequest,
   options: DeliverOptions,
-  saved: SaveResult,
 ): Promise<void> {
   const { verifierUrl, store } = options;
   const { application_id: appId, token } = interaction;
-  const build = builder({ interaction, message, invoker, proof, saved }, verifierUrl);
+  const build = builder({ interaction, message, invoker, proof }, verifierUrl);
   // Listed users get the file at once, with a token inside that still works for 15 minutes.
   const instant = options.instantUserIds?.has(invoker.id) ?? false;
   const dmFile = instant ? fileOf(message, proof) : undefined;
@@ -155,7 +133,7 @@ async function post(
   ).catch(logError);
   if (!posted.length) return;
 
-  const pending = { interaction, message, invoker, proof, saved, posted };
+  const pending = { interaction, message, invoker, proof, posted };
   try {
     store?.save(pending);
   } catch (error) {

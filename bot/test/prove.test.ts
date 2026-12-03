@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DiscordApi } from "../src/discord.ts";
-import type { Download } from "../src/proof.ts";
 import { deliverProof, PendingLimits, resumePending, type PendingProof, type ProveRequest } from "../src/prove.ts";
 import { fileStore } from "../src/pending.ts";
 import { mkdtempSync, readdirSync } from "node:fs";
@@ -31,10 +30,6 @@ const request: ProveRequest = {
   message,
   invoker: { id: "5", username: "u" },
   proof: { v: 1, timestamp: "1800000000", signature: "s", body_b64: "b" },
-};
-
-const noDownload: Download = async () => {
-  throw new Error("no downloads in this test");
 };
 
 interface Embed {
@@ -89,7 +84,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = []) {
 
 test("DMs the card at once, then sends the finished proof as a new message so it notifies", async () => {
   const { api, calls, options } = recordingApi();
-  await deliverProof(api, noDownload, request, options());
+  await deliverProof(api, request, options());
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
   const first = calls[1], last = calls[5];
   assert.equal(first!.file, undefined);
@@ -100,7 +95,7 @@ test("DMs the card at once, then sends the finished proof as a new message so it
 
 test("waits while Discord still accepts the token", async () => {
   const { api, calls, options } = recordingApi(false, [false, false]);
-  await deliverProof(api, noDownload, request, options());
+  await deliverProof(api, request, options());
   assert.deepEqual(calls.slice(3).map((c) => c.call),
     ["wait 840000", "check alive", "wait 30000", "check alive", "wait 30000", "check dead", "send", "delete m0"]);
   assert.equal(calls.at(-2)!.file, "message-9.proof.json");
@@ -109,7 +104,7 @@ test("waits while Discord still accepts the token", async () => {
 test("never sends the file if the token is never rejected", async (t) => {
   t.mock.method(console, "error", () => {});
   const { api, calls, options } = recordingApi(false, Array(60).fill(false));
-  await deliverProof(api, noDownload, request, options());
+  await deliverProof(api, request, options());
   assert.equal(calls.filter((c) => c.call === "check alive").length, 60);
   const last = calls.at(-2)!;
   assert.deepEqual(calls.slice(-2).map((c) => c.call), ["send", "delete m0"]);
@@ -118,29 +113,21 @@ test("never sends the file if the token is never rejected", async (t) => {
 });
 
 test("refuses when too many proofs are waiting, and frees the slot afterwards", async () => {
-  const limits = new PendingLimits(1, 1, 1024 * 1024);
+  const limits = new PendingLimits(1, 1);
   assert.ok(limits.reserve("5"));
   const { api, calls, options } = recordingApi();
-  await deliverProof(api, noDownload, request, options(limits));
+  await deliverProof(api, request, options(limits));
   assert.deepEqual(calls.map((c) => c.call), ["editReply Too many proofs are waiting. Try again in a few minutes."]);
   limits.release("5");
-  await deliverProof(api, noDownload, request, options(limits));
+  await deliverProof(api, request, options(limits));
   assert.equal(calls.at(-1)!.call, "delete m0");
-  assert.ok(limits.reserve("6"), "slot and bytes were released");
-});
-
-test("refuses when the waiting proofs would hold too many bytes", async () => {
-  const limits = new PendingLimits(10, 10, 10);
-  const { api, calls, options } = recordingApi();
-  await deliverProof(api, noDownload, request, options(limits));
-  assert.deepEqual(calls.map((c) => c.call), ["editReply Too many proofs are waiting. Try again in a few minutes."]);
-  assert.ok(limits.addBytes(10), "nothing is left reserved");
+  assert.ok(limits.reserve("6"), "the slot was released");
 });
 
 test("leaves an error in the hidden reply when the DM fails", async (t) => {
   t.mock.method(console, "error", () => {});
   const { api, calls, options } = recordingApi(true);
-  await deliverProof(api, noDownload, request, options());
+  await deliverProof(api, request, options());
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "editReply Couldn't DM you. Allow DMs from this app and try again."]);
 });
 
@@ -176,11 +163,9 @@ test("the first image is shown and other files are listed", () => {
   const a = (id: string, filename: string, type: string) =>
     ({ id, filename, size: 2048, url: `https://cdn.discordapp.com/attachments/3/${id}/${filename}`, content_type: type });
   const m = buildProofMessage(interaction,
-    { ...message, attachments: [a("1", "pic.png", "image/png"), a("2", "notes.txt", "text/plain")] }, 0, "x",
-    { saved: ["pic.png"], skipped: [{ filename: "notes.txt", reason: "too big" }] });
+    { ...message, attachments: [a("1", "pic.png", "image/png"), a("2", "notes.txt", "text/plain")] }, 0, "x");
   assert.equal(embedOf(m).image!.url, "https://cdn.discordapp.com/attachments/3/1/pic.png");
   assert.equal(field(m, "Attachments"), "📎 notes.txt · 2.0 KB");
-  assert.match(field(m, "Proof file")!, /1 of 2 attachments saved\. Not saved: notes\.txt \\\(too big\\\)/);
 });
 
 test("long content is cut to fit the embed", () => {
@@ -200,7 +185,7 @@ test("edits the waiting DM if the finished proof can't be sent as a new message"
     if (++sends === 2) throw new Error("send failed");
     return send(...args);
   };
-  await deliverProof(api, noDownload, request, options());
+  await deliverProof(api, request, options());
   assert.equal(calls.at(-1)!.call, "edit m0");
   assert.equal(calls.at(-1)!.file, "message-9.proof.json");
 });
@@ -224,9 +209,7 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
     id: String(i), filename: `${"long-name-".repeat(5)}${i}.zip`, size: 9, url: `https://cdn.discordapp.com/a/${i}`, content_type: "application/zip",
   }));
   const big = { ...message, content: "x".repeat(4096), edited_timestamp: "2026-12-01T10:05:00+00:00", attachments: many };
-  const skipped = many.map((a) => ({ filename: a.filename, reason: "too big" as const }));
-  const m = buildProofMessage(interaction, big, 0, "x", { saved: [], skipped },
-    { fileAt: 900, fileState: "waiting" });
+  const m = buildProofMessage(interaction, big, 0, "x", { fileAt: 900, fileState: "waiting" });
   const e = embedOf(m);
   const total = e.author.name.length + (e.description?.length ?? 0)
     + e.fields!.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
@@ -235,7 +218,7 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
 
 test("listed users get the file at once, with no waiting", async () => {
   const { api, calls, options } = recordingApi();
-  await deliverProof(api, noDownload, request, { ...options(), instantUserIds: new Set(["5"]) });
+  await deliverProof(api, request, { ...options(), instantUserIds: new Set(["5"]) });
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
@@ -250,7 +233,7 @@ test("a waiting proof is kept on disk and removed once finished", async () => {
     seenWhileWaiting = readdirSync(dir);
     calls.push({ call: `wait ${ms}` });
   } };
-  await deliverProof(api, noDownload, request, opts);
+  await deliverProof(api, request, opts);
   assert.deepEqual(seenWhileWaiting, ["100.json"]);
   assert.deepEqual(readdirSync(dir), []);
 });
@@ -258,7 +241,7 @@ test("a waiting proof is kept on disk and removed once finished", async () => {
 test("proofs left on disk by a restart are finished", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pending-"));
   const store = fileStore(dir);
-  const pending: PendingProof = { ...request, saved: { saved: [], skipped: [] }, posted: [{ channel: "dm", id: "old" }] };
+  const pending: PendingProof = { ...request, posted: [{ channel: "dm", id: "old" }] };
   store.save(pending);
   const { api, calls, options } = recordingApi();
   assert.equal(resumePending(api, { ...options(), store }), 1);

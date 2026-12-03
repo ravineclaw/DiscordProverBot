@@ -23,7 +23,7 @@
 
 <h2>How it works</h2>
 <p>Discord signs every command it sends to a bot. When you run "Prove message", that signed data includes the message. The bot sends it to you as a file, and anyone can check the file with Discord's public key. They don't need to trust the bot or this site.</p>
-<p>The bot does not keep a copy.</p>
+<p>A copy of the file, with who ran the command, also goes to a private log channel.</p>
 <p>The file also holds a copy of each attachment, saved by the bot. Discord doesn't sign attachment contents, so the verifier only checks each copy's size and dimensions against the signed details. Attachments that would make the file larger than 10 MB are left out, and the bot's DM names them.</p>
 
 <h2>Making a proof</h2>

@@ -28,7 +28,7 @@
 
 <h2>How it works</h2>
 <p>Discord signs every command it sends to a bot. When you run "Prove message", that signed data includes the message. The bot sends it to you as a file, and anyone can check the file with Discord's public key. They don't need to trust the bot or this site.</p>
-<p>The file holds the signed details of each attachment, not the attachment itself. The bot also downloads each attachment and signs its SHA-256 hash with its own key. To check a file you have, drop it on the attachment in the verifier: it compares the size, type and dimensions with Discord's details, and the bytes with the bot's hash.</p>
+<p>The file holds the signed details of each attachment, not the attachment itself. The bot also downloads each attachment and signs its SHA-256 hash with its own key. The verifier downloads each attachment from the link in the proof while that link still works, about a day, and checks it. After that, or to check a file you have, drop it on the attachment in the verifier: it compares the size, type and dimensions with Discord's details, and the bytes with the bot's hash.</p>
 
 <h2>Making a proof</h2>
 <ol>
@@ -61,7 +61,7 @@ curl -s https://raw.githubusercontent.com/ravineclaw/DiscordProverBot/main/site/
 <p>The two lines should match. You can also skip the site: clone the repository and open <code>site/index.html</code> from disk. It works the same way.</p>
 
 <h2>Privacy</h2>
-<p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars and custom emoji, and GitHub to compare the page with its source.</p>
+<p>Your files are not uploaded. Checking them contacts Discord for the public key, avatars, custom emoji and the attachments linked in the proof, and GitHub to compare the page with its source.</p>
 </main>
 </body>
 </html>

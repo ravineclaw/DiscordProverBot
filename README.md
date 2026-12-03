@@ -21,7 +21,7 @@ Not proven:
 
 - That no other messages sit between the ones shown
 - What a message said before an earlier edit
-- The bytes of an attachment. Any file hash is added by the bot and is not signed by Discord
+- The bytes of an attachment. The bot saves a copy of each attachment in the proof file, up to Discord's 10 MiB upload limit, but Discord does not sign those copies. The verifier checks them against the signed size and dimensions only
 
 ## Running the bot
 

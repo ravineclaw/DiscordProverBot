@@ -2,12 +2,18 @@ const API = "https://discord.com/api/v10";
 
 // Message flag that stops links from turning into previews.
 const SUPPRESS_EMBEDS = 1 << 2;
+// Message flag for layouts built only from components, with no content or embeds.
+const COMPONENTS_V2 = 1 << 15;
 
-/** A message to send. Plain text gets no link previews; embeds are sent as given. */
+/**
+ * A message to send. Plain text gets no link previews; embeds are sent as given.
+ * v2 marks a layout made only of components, with no content or embeds.
+ */
 export interface OutgoingMessage {
   content?: string;
   embeds?: unknown[];
   components?: unknown[];
+  v2?: boolean;
 }
 
 export interface ProofFile {
@@ -63,9 +69,10 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 function messageInit(method: string, message: OutgoingMessage, file?: ProofFile): RequestInit {
-  const flags = message.embeds?.length ? 0 : SUPPRESS_EMBEDS;
+  const { v2, ...rest } = message;
+  const flags = v2 ? COMPONENTS_V2 : message.embeds?.length ? 0 : SUPPRESS_EMBEDS;
   const payload = {
-    ...message,
+    ...rest,
     flags,
     allowed_mentions: { parse: [] },
     ...(file ? { attachments: [{ id: 0, filename: file.name }] } : {}),

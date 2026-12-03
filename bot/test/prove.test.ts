@@ -4,7 +4,7 @@ import type { DiscordApi } from "../src/discord.ts";
 import type { Download } from "../src/proof.ts";
 import { deliverProof, PendingLimits, type ProveRequest } from "../src/prove.ts";
 import type { OutgoingMessage } from "../src/discord.ts";
-import { buildProofMessage, DESCRIPTION_LIMIT } from "../src/summary.ts";
+import { buildProofMessage, CONTENT_LIMIT } from "../src/summary.ts";
 import type { Interaction, Message } from "../src/types.ts";
 
 const interaction: Interaction = {
@@ -33,16 +33,33 @@ const noDownload: Download = async () => {
   throw new Error("no downloads in this test");
 };
 
-interface Embed {
-  author: { name: string; icon_url: string };
-  description: string;
-  fields: { name: string; value: string }[];
-  timestamp: string;
+interface Part {
+  type: number;
+  content?: string;
+  components?: Part[];
+  accessory?: Part;
+  media?: { url: string };
+  file?: { url: string };
+  items?: { media: { url: string } }[];
+  label?: string;
+  url?: string;
 }
-const embedOf = (m: OutgoingMessage) => (m.embeds as Embed[])[0]!;
-const field = (m: OutgoingMessage, name: string) => embedOf(m).fields.find((f) => f.name === name)?.value;
-const buttons = (m: OutgoingMessage) =>
-  (m.components as { components: { label: string; url: string }[] }[])[0]!.components.map((b) => `${b.label} ${b.url}`);
+// Every component in the message, depth first.
+function parts(m: OutgoingMessage): Part[] {
+  const out: Part[] = [];
+  const walk = (list: Part[]) => list.forEach((p) => {
+    out.push(p);
+    if (p.accessory) out.push(p.accessory);
+    if (p.components) walk(p.components);
+  });
+  walk(m.components as Part[]);
+  return out;
+}
+const allText = (m: OutgoingMessage) => parts(m).filter((p) => p.type === 10).map((p) => p.content).join("\n");
+const card = (m: OutgoingMessage) => (m.components as Part[])[0]!;
+const cardText = (m: OutgoingMessage) => card(m).components!.flatMap((p) => p.components ?? [p]).filter((p) => p.type === 10).map((p) => p.content).join("\n");
+const fileOf = (m: OutgoingMessage) => parts(m).find((p) => p.type === 13)?.file?.url;
+const buttons = (m: OutgoingMessage) => parts(m).filter((p) => p.type === 2).map((b) => `${b.label} ${b.url}`);
 
 // Records every call in order. Waiting is recorded instead of done.
 // tokenAnswers lists what each token check returns; once it runs out, the token is rejected.
@@ -86,9 +103,11 @@ test("DMs the embed at once and adds the file when the token expires", async () 
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "edit m0"]);
   const first = calls[1], last = calls.at(-1);
   assert.equal(first!.file, undefined);
-  assert.equal(field(first!.message!, "File"), "Will be sent <t:1800000900:R>");
+  assert.equal(fileOf(first!.message!), undefined);
+  assert.match(allText(first!.message!), /will be added here <t:1800000900:R>/);
   assert.equal(last!.file, "message-9.proof.json");
-  assert.equal(field(last!.message!, "File"), undefined);
+  assert.equal(fileOf(last!.message!), "attachment://message-9.proof.json");
+  assert.doesNotMatch(allText(last!.message!), /will be added/);
 });
 
 test("waits while Discord still accepts the token", async () => {
@@ -107,7 +126,8 @@ test("never sends the file if the token is never rejected", async (t) => {
   const last = calls.at(-1)!;
   assert.equal(last.call, "edit m0");
   assert.equal(last.file, undefined);
-  assert.match(field(last.message!, "File")!, /^Not sent/);
+  assert.equal(fileOf(last.message!), undefined);
+  assert.match(allText(last.message!), /was not sent/);
 });
 
 test("refuses when too many proofs are waiting, and frees the slot afterwards", async () => {
@@ -145,10 +165,10 @@ test("posts the same to the log channel, with who ran it", async () => {
   assert.equal(dm.channel, "dm");
   assert.equal(log.channel, "log");
   assert.equal(log.file, dm.file);
-  assert.equal(field(dm.message!, "Run by"), undefined);
-  assert.equal(field(log.message!, "Run by"), "<@5> `5`");
-  assert.equal(field(log.message!, "DM"), undefined);
-  assert.equal(embedOf(log.message!).description, embedOf(dm.message!).description);
+  assert.doesNotMatch(allText(dm.message!), /Run by/);
+  assert.match(allText(log.message!), /-# Run by u$/m);
+  assert.doesNotMatch(allText(log.message!), /<@|`5`|DM failed/);
+  assert.equal(cardText(log.message!), cardText(dm.message!));
 });
 
 test("still logs the proof when the DM fails", async (t) => {
@@ -157,44 +177,53 @@ test("still logs the proof when the DM fails", async (t) => {
   await deliverProof(api, noDownload, request, options("log"));
   const sends = calls.filter((c) => c.call === "send" || c.call.startsWith("edit "));
   assert.deepEqual(sends.map((c) => c.channel), ["log", "log"]);
-  assert.equal(field(sends[1]!.message!, "DM"), "Failed");
+  assert.match(allText(sends[1]!.message!), /Run by u\. Their DM failed/);
   assert.equal(sends[1]!.file, "message-9.proof.json");
 });
 
-test("the embed shows the message, its times and links", () => {
+
+test("the message sits on its own card with avatar, name and times", () => {
   const m = buildProofMessage(interaction, { ...message, edited_timestamp: "2026-12-01T10:05:00+00:00" },
     1_800_000_000, "https://example.test/");
-  const embed = embedOf(m);
-  assert.equal(embed.author.name, "some_one");
-  assert.match(embed.author.icon_url, /embed\/avatars\/\d\.png$/);
-  assert.equal(embed.description, "hello");
-  assert.equal(field(m, "Sent"), `<t:${Date.parse(message.timestamp) / 1000}:f>`);
-  assert.ok(field(m, "Edited"));
-  assert.equal(field(m, "File"), undefined);
-  assert.equal(embed.timestamp, new Date(1_800_000_000_000).toISOString());
+  assert.equal(m.v2, true);
+  assert.equal(card(m).type, 17);
+  const sent = Date.parse(message.timestamp) / 1000;
+  assert.equal(cardText(m), `**some\\_one**\n-# <t:${sent}:f> · edited <t:${sent + 300}:R>\nhello`);
+  assert.match(parts(m).find((p) => p.type === 11)!.media!.url, /embed\/avatars\/\d\.png$/);
+  assert.match(allText(m), /Proven <t:1800000000:f>/);
+  assert.equal(fileOf(m), "attachment://message-9.proof.json");
   assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
 });
 
-test("the embed leaves out what does not apply and marks webhooks and forwards", () => {
-  const plain = buildProofMessage({ ...interaction, guild_id: undefined }, message, 1_800_000_000, "https://example.test/");
-  assert.equal(field(plain, "Edited"), undefined);
-  assert.equal(field(plain, "Attachments"), undefined);
-  assert.match(buttons(plain)[1]!, /channels\/@me\/3\/9$/);
-
-  const named = { ...message, author: { id: "7", username: "bob", global_name: "Bob", avatar: "a".repeat(32) } };
-  assert.equal(embedOf(buildProofMessage(interaction, named, 0, "x")).author.name, "Bob (@bob)");
-  assert.match(embedOf(buildProofMessage(interaction, named, 0, "x")).author.icon_url, /avatars\/7\/a{32}\.png/);
-  const hook = { ...named, webhook_id: "1" };
-  assert.equal(embedOf(buildProofMessage(interaction, hook, 0, "x")).author.name, "Bob · webhook");
-
+test("no handle, ID or app tag, and webhooks and forwards are marked", () => {
+  const named = { ...message, author: { id: "7", username: "bob", global_name: "Bob", avatar: "a".repeat(32), bot: true } };
+  const text = cardText(buildProofMessage(interaction, named, 0, "x"));
+  assert.match(text, /^\*\*Bob\*\*\n/);
+  assert.doesNotMatch(text, /@bob|`7`|app/i);
+  assert.match(parts(buildProofMessage(interaction, named, 0, "x")).find((p) => p.type === 11)!.media!.url, /avatars\/7\/a{32}\.png/);
+  assert.match(cardText(buildProofMessage(interaction, { ...named, webhook_id: "1" }, 0, "x")), /^\*\*Bob\*\* · Webhook/);
   const forward = { ...message, content: "", message_snapshots: [{ message: { content: "original" } }] };
-  assert.equal(embedOf(buildProofMessage(interaction, forward, 0, "x")).description, "-# ↪ Forwarded\noriginal");
+  assert.match(cardText(buildProofMessage(interaction, forward, 0, "x")), /-# ↪ Forwarded\noriginal$/);
+  assert.match(buttons(buildProofMessage({ ...interaction, guild_id: undefined }, message, 0, "x"))[1]!, /channels\/@me\/3\/9$/);
 });
 
-test("long content is cut to fit the embed", () => {
+test("images show in a gallery and other files are listed", () => {
+  const a = (id: string, filename: string, type: string) =>
+    ({ id, filename, size: 2048, url: `https://cdn.discordapp.com/attachments/3/${id}/${filename}`, content_type: type });
+  const m = buildProofMessage(interaction,
+    { ...message, attachments: [a("1", "pic.png", "image/png"), a("2", "notes.txt", "text/plain")] }, 0, "x",
+    { saved: ["pic.png"], skipped: [{ filename: "notes.txt", reason: "too big" }] });
+  assert.deepEqual(parts(m).find((p) => p.type === 12)!.items!.map((i) => i.media.url), ["https://cdn.discordapp.com/attachments/3/1/pic.png"]);
+  assert.match(cardText(m), /📎 notes\.txt · 2\.0 KB/);
+  assert.match(allText(m), /1 of 2 attachments saved in the proof\. Not saved: notes\.txt \\\(too big\\\)/);
+});
+
+test("long content is cut to fit Discord's limit", () => {
   const long = { ...message, content: "😀".repeat(3000) };
-  const { description } = embedOf(buildProofMessage(interaction, long, 1_800_000_000, "https://example.test/"));
-  assert.ok(description.length <= DESCRIPTION_LIMIT);
-  assert.match(description, /full text is in the file/);
-  assert.ok(description.isWellFormed());
+  const m = buildProofMessage(interaction, long, 1_800_000_000, "https://example.test/");
+  const content = cardText(m);
+  assert.ok(content.length <= CONTENT_LIMIT + 100);
+  assert.match(content, /full text is in the proof file/);
+  assert.ok(content.isWellFormed());
+  assert.ok(allText(m).length < 4000);
 });

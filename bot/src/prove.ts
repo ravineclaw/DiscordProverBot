@@ -1,5 +1,5 @@
 import type { AttachmentHashes } from "./attest.ts";
-import type { DiscordApi, ProofFile, Sent } from "./discord.ts";
+import type { DiscordApi, ProofFile } from "./discord.ts";
 import { proofFileText, type Proof } from "./proof.ts";
 import { buildProofMessage, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
 import type { Interaction, Message, User } from "./types.ts";
@@ -104,18 +104,8 @@ const fileOf = (message: Message, proof: Proof): ProofFile =>
 function builder(p: Omit<PendingProof, "posted">, verifierUrl: string) {
   const signedAt = Number(p.proof.timestamp);
   const fileAt = signedAt + TOKEN_LIFETIME_SECONDS;
-  return (state: "waiting" | "sent" | "failed", fileUrl?: string) =>
-    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, { fileAt, fileState: state, fileUrl });
-}
-
-type Build = ReturnType<typeof builder>;
-
-/**
- * Adds a Download button linking to the uploaded file. Discord gives the link only
- * after the upload, so this is a second edit. The proof is complete without it.
- */
-async function addDownload(api: DiscordApi, channel: string, sent: Sent, build: Build): Promise<void> {
-  if (sent.fileUrl) await api.edit(channel, sent.id, build("sent", sent.fileUrl)).catch(logError);
+  return (state: "waiting" | "sent" | "failed") =>
+    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, { fileAt, fileState: state });
 }
 
 async function post(
@@ -136,10 +126,9 @@ async function post(
   const posted: Posted[] = [];
   try {
     const channel = await api.openDm(invoker.id);
-    const sent = await api.send(channel, build(instant ? "sent" : "waiting"), dmFile);
+    const id = await api.send(channel, build(instant ? "sent" : "waiting"), dmFile);
     delivered = true;
-    if (instant) await addDownload(api, channel, sent, build);
-    else posted.push({ channel, id: sent.id });
+    if (!instant) posted.push({ channel, id });
   } catch (error) {
     logError(error);
   }
@@ -215,15 +204,13 @@ export async function finishProof(api: DiscordApi, pending: PendingProof, option
   for (const { channel, id } of posted) {
     // Edits don't notify, so the finished proof is sent as a new message and the waiting one
     // deleted: one notification, one message left. If sending fails, the waiting one is edited.
-    let sent: Sent | undefined;
     try {
-      sent = await api.send(channel, final, file);
+      await api.send(channel, final, file);
       await api.delete(channel, id).catch(logError);
     } catch (error) {
       logError(error);
-      sent = await api.edit(channel, id, final, file).catch((error) => (logError(error), undefined));
+      await api.edit(channel, id, final, file).catch(logError);
     }
-    if (file && sent) await addDownload(api, channel, sent, build);
   }
   try {
     store?.remove(interaction.id);

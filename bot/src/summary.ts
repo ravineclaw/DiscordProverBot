@@ -122,21 +122,16 @@ export function buildProofMessage(
   {
     fileAt,
     fileState = "sent",
-    fileUrl,
   }: {
     fileAt?: number;
     fileState?: "waiting" | "sent" | "failed";
-    /** The uploaded proof file, known only after it is sent. */
-    fileUrl?: string;
   } = {},
 ): OutgoingMessage {
   const forwarded = message.message_snapshots?.flatMap((s) => s.message.attachments ?? []) ?? [];
   const shown = [...(message.attachments ?? []), ...forwarded];
   const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
-  const buttons = [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))];
-  if (fileUrl) buttons.push(button("Download", fileUrl));
   return {
     embeds: [messageEmbed(message, shown, proofField(fileState, fileAt))],
-    components: [{ type: 1, components: buttons }],
+    components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
   };
 }

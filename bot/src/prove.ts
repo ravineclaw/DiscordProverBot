@@ -139,22 +139,24 @@ async function post(
   const build = builder({ interaction, message, invoker, proof, saved }, verifierUrl);
   // Listed users get the file at once, with a token inside that still works for 15 minutes.
   const instant = options.instantUserIds?.has(invoker.id) ?? false;
-  const first = instant ? "sent" : "waiting";
-  const attached = instant ? fileOf(message, proof) : undefined;
+  // Only their own DM gets the file early. The log copy still waits for the token to die.
+  const dmFile = instant ? fileOf(message, proof) : undefined;
+  let delivered = false;
 
   const posted: Posted[] = [];
   try {
     const channel = await api.openDm(invoker.id);
-    posted.push({ channel, id: await api.send(channel, build(first), attached) });
+    const id = await api.send(channel, build(instant ? "sent" : "waiting"), dmFile);
+    delivered = true;
+    if (!instant) posted.push({ channel, id });
   } catch (error) {
     logError(error);
   }
-  const delivered = posted.length > 0;
 
   if (logChannelId) {
     const log = { invoker, delivered };
     try {
-      posted.push({ channel: logChannelId, id: await api.send(logChannelId, build(first, log), attached), log });
+      posted.push({ channel: logChannelId, id: await api.send(logChannelId, build("waiting", log)), log });
     } catch (error) {
       logError(error);
     }
@@ -164,7 +166,7 @@ async function post(
     ? api.deleteReply(appId, token)
     : api.editReply(appId, token, "Couldn't DM you. Allow DMs from this app and try again.")
   ).catch(logError);
-  if (instant || !posted.length) return;
+  if (!posted.length) return;
 
   const pending = { interaction, message, invoker, proof, saved, posted };
   try {
@@ -200,16 +202,19 @@ export async function finishProof(api: DiscordApi, pending: PendingProof, option
     const final = build(dead ? "sent" : "failed", log);
     // Edits don't notify. In the DM the finished proof is sent as a new message and the
     // waiting one deleted, so the user gets one notification and one message is left.
-    if (!log) {
-      try {
-        await api.send(channel, final, file);
-        await api.delete(channel, id).catch(logError);
-        continue;
-      } catch (error) {
-        logError(error);
-      }
+    const replace = async () => {
+      await api.send(channel, final, file);
+      await api.delete(channel, id).catch(logError);
+    };
+    // The log copy is edited in place; if that fails (for example a message in an older
+    // layout that can't be edited into this one), it is replaced instead.
+    const [first, second] = log ? [() => api.edit(channel, id, final, file), replace] : [replace, () => api.edit(channel, id, final, file)];
+    try {
+      await first();
+    } catch (error) {
+      logError(error);
+      await second().catch(logError);
     }
-    await api.edit(channel, id, final, file).catch(logError);
   }
   try {
     store?.remove(interaction.id);

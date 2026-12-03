@@ -94,9 +94,9 @@ test("DMs the card at once, then sends the finished proof as a new message so it
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
   const first = calls[1], last = calls[5];
   assert.equal(first!.file, undefined);
-  assert.match(field(first!.message!, "Proof")!, /File arrives <t:1800000900:R>/);
+  assert.match(field(first!.message!, "Proof file")!, /Arrives <t:1800000900:R>/);
   assert.equal(last!.file, "message-9.proof.json");
-  assert.equal(field(last!.message!, "Proof"), "Made <t:1800000000:f>");
+  assert.equal(field(last!.message!, "Proof file"), undefined);
 });
 
 test("waits while Discord still accepts the token", async () => {
@@ -115,7 +115,7 @@ test("never sends the file if the token is never rejected", async (t) => {
   const last = calls.at(-2)!;
   assert.deepEqual(calls.slice(-2).map((c) => c.call), ["send", "delete m0"]);
   assert.equal(last.file, undefined);
-  assert.match(field(last.message!, "Proof")!, /File not sent/);
+  assert.match(field(last.message!, "Proof file")!, /File not sent/);
 });
 
 test("refuses when too many proofs are waiting, and frees the slot afterwards", async () => {
@@ -155,7 +155,7 @@ test("posts the same to the log channel, with who ran it", async () => {
   assert.equal(log.file, dm.file);
   assert.equal(field(dm.message!, "Proved by"), undefined);
   assert.equal(field(log.message!, "Proved by"), "<@5> @u");
-  assert.equal(field(log.message!, "Proof"), field(dm.message!, "Proof"));
+  assert.equal(field(log.message!, "Proof file"), field(dm.message!, "Proof file"));
   assert.equal(embedOf(log.message!).description, embedOf(dm.message!).description);
 });
 
@@ -170,7 +170,7 @@ test("still logs the proof when the DM fails", async (t) => {
 });
 
 
-test("the message is an embed with avatar, name, @username and sent time", () => {
+test("the message is an embed with avatar, name and @username", () => {
   const m = buildProofMessage(interaction, { ...message, edited_timestamp: "2026-12-01T10:05:00+00:00" },
     1_800_000_000, "https://example.test/");
   const embed = embedOf(m);
@@ -178,10 +178,8 @@ test("the message is an embed with avatar, name, @username and sent time", () =>
   assert.equal(embed.author.url, "https://discord.com/users/7");
   assert.match(embed.author.icon_url, /embed\/avatars\/\d\.png$/);
   assert.equal(embed.description, "hello");
-  assert.equal(embed.footer.text, "Sent");
-  assert.equal(embed.timestamp, message.timestamp);
   assert.equal(field(m, "Edited"), `<t:${Date.parse("2026-12-01T10:05:00+00:00") / 1000}:f>`);
-  assert.equal(field(m, "Proof"), "Made <t:1800000000:f>");
+  assert.equal(field(m, "Proof file"), undefined);
   assert.equal(m.content, undefined);
   assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
 });
@@ -208,7 +206,7 @@ test("the first image is shown and other files are listed", () => {
     { saved: ["pic.png"], skipped: [{ filename: "notes.txt", reason: "too big" }] });
   assert.equal(embedOf(m).image!.url, "https://cdn.discordapp.com/attachments/3/1/pic.png");
   assert.equal(field(m, "Attachments"), "📎 notes.txt · 2.0 KB");
-  assert.match(field(m, "Proof")!, /1 of 2 attachments saved\. Not saved: notes\.txt \\\(too big\\\)/);
+  assert.match(field(m, "Proof file")!, /1 of 2 attachments saved\. Not saved: notes\.txt \\\(too big\\\)/);
 });
 
 test("long content is cut to fit the embed", () => {
@@ -256,7 +254,7 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
   const m = buildProofMessage(interaction, big, 0, "x", { saved: [], skipped },
     { log: { invoker: { id: "5", username: "u".repeat(32) }, delivered: false }, fileAt: 900, fileState: "waiting" });
   const e = embedOf(m);
-  const total = e.author.name.length + e.footer.text.length + (e.description?.length ?? 0)
+  const total = e.author.name.length + (e.description?.length ?? 0)
     + e.fields!.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
   assert.ok(total <= 6000, `embed is ${total} characters`);
 });
@@ -264,9 +262,11 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
 test("listed users get the file at once, with no waiting", async () => {
   const { api, calls, options } = recordingApi();
   await deliverProof(api, noDownload, request, { ...options("log"), instantUserIds: new Set(["5"]) });
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "send", "deleteReply"]);
-  assert.deepEqual(calls.filter((c) => c.call === "send").map((c) => c.file), ["message-9.proof.json", "message-9.proof.json"]);
-  assert.doesNotMatch(field(calls[1]!.message!, "Proof")!, /File arrives/);
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "send", "deleteReply", "wait 840000", "check dead", "edit m1"]);
+  // Only their DM gets the file at once; the log copy waits for the token to die.
+  assert.deepEqual(calls.filter((c) => c.call === "send").map((c) => c.file), ["message-9.proof.json", undefined]);
+  assert.equal(calls.at(-1)!.file, "message-9.proof.json");
+  assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
 });
 
 test("a waiting proof is kept on disk and removed once finished", async () => {

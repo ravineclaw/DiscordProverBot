@@ -55,7 +55,7 @@ function messageEmbed(
   message: Message,
   attachments: Attachment[],
   log: { invoker: User; delivered: boolean } | undefined,
-  proof: { name: string; value: string; inline: boolean },
+  proof: { name: string; value: string; inline: boolean } | undefined,
 ) {
   const { author } = message;
   // A display name could imitate someone else's handle, so it can't contain @. The real
@@ -77,8 +77,6 @@ function messageEmbed(
           // Opens their profile in Discord, which has Copy User ID.
           url: `https://discord.com/users/${author.id}`,
         },
-    footer: { text: "Sent" },
-    timestamp: message.timestamp,
   };
 
   const image = attachments.find(isImage);
@@ -96,12 +94,12 @@ function messageEmbed(
     const dm = log.delivered ? "" : "\n-# Their DM failed";
     fields.push({ name: "Proved by", value: `<@${log.invoker.id}> @${escapeMarkdown(log.invoker.username)}${dm}`, inline: true });
   }
-  fields.push(proof);
+  if (proof) fields.push(proof);
   embed.fields = fields;
 
   // The message text gets whatever room the rest of the embed leaves.
   const authorName = (embed.author as { name: string }).name;
-  const used = authorName.length + "Sent".length + fields.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
+  const used = authorName.length + fields.reduce((sum, f) => sum + f.name.length + f.value.length, 0);
   const text = description(message, Math.min(DESCRIPTION_LIMIT, EMBED_LIMIT - used));
   if (text) embed.description = text;
   else if (!attachments.length) embed.description = "-# No text";
@@ -115,15 +113,16 @@ function proofField(
   fileState: "waiting" | "sent" | "failed",
   fileAt: number | undefined,
 ) {
-  const lines = [`Made <t:${signedAt}:f>`];
-  if (fileState === "waiting" && fileAt) lines.push(`File arrives <t:${fileAt}:R>`);
+  const lines: string[] = [];
+  if (fileState === "waiting" && fileAt) lines.push(`Arrives <t:${fileAt}:R>`);
   if (fileState === "failed") lines.push("File not sent. Discord still accepted the token inside it.");
   const total = saved.length + skipped.length;
   if (total && saved.length < total) {
     const list = skipped.map((s) => `${s.filename} (${s.reason})`).join(", ");
     lines.push(`${saved.length} of ${total} attachments saved. Not saved: ${clip(escapeMarkdown(list), NOT_SAVED_LIMIT)}`);
   }
-  return { name: "Proof", value: clip(lines.join("\n"), FIELD_LIMIT), inline: false };
+  if (!lines.length) return undefined;
+  return { name: "Proof file", value: clip(lines.join("\n"), FIELD_LIMIT), inline: false };
 }
 
 /**

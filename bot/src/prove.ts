@@ -48,8 +48,6 @@ export interface DeliverOptions {
   store?: PendingStore;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
-  /** Pause between the locking follow-ups, so each count can be read. */
-  pause?: (ms: number) => Promise<void>;
   /** Hashes the attachments and signs the hashes with the bot's key. Runs while the follow-ups are used up. */
   hashAttachments?: (message: Message, proof: Proof) => Promise<AttachmentHashes | undefined>;
 }
@@ -117,7 +115,7 @@ async function post(
   const { application_id: appId, token } = interaction;
   const hashing = options.hashAttachments?.(message, proof).catch((error) => (logError(error), undefined));
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
-  const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
+  const instant = followUpsLimited(interaction) && (await useUpFollowUps(api, appId, token));
   const attachmentHashes = await hashing;
   if (attachmentHashes) proof = { ...proof, attachment_hashes: attachmentHashes };
   const dmFile = instant ? fileOf(message, proof) : undefined;
@@ -148,30 +146,41 @@ async function post(
   await finishProof(api, pending, options);
 }
 
+/**
+ * Discord caps follow-ups at 5 only when the app is user installed and not installed in
+ * the server. Where it is installed in the server there is no cap, so posting follow-ups
+ * can't lock the token and the proof waits for it to expire instead.
+ */
+export function followUpsLimited(interaction: Interaction): boolean {
+  const owners = interaction.authorizing_integration_owners;
+  return !owners || !("0" in owners);
+}
+
+// The first follow-up after the deferred reply only edits that reply, then 5 more are allowed.
+const BURST = 6;
+// Safety cap if Discord ever allows more than expected.
 const MAX_FOLLOW_UPS = 20;
-// How many follow-ups Discord allowed per interaction when tested on 2026-12-03. Only used for the count shown.
-const EXPECTED_FOLLOW_UPS = 6;
-// How long each count stays on screen before the next one.
-const SHOW_EACH_MS = 500;
 
 /**
- * Posts hidden follow-ups until Discord refuses any more, then deletes them. Deleting
- * them does not give the token its follow-ups back, so it can no longer post anything.
- * True only once Discord has said the limit is reached.
+ * Posts the expected number of hidden follow-ups at once, deletes them, then posts one
+ * more to see Discord refuse it. Deleting them does not give the token its follow-ups
+ * back, so it can no longer post anything. True only once Discord has said the limit is reached.
  */
-export async function useUpFollowUps(
-  api: DiscordApi,
-  appId: string,
-  token: string,
-  pause: (ms: number) => Promise<void> = sleep,
-): Promise<boolean> {
+export async function useUpFollowUps(api: DiscordApi, appId: string, token: string): Promise<boolean> {
+  const post = () => api.followUp(appId, token, "Locking proof");
+  const remove = (ids: (string | "limit")[]) =>
+    Promise.all(ids.filter((id) => id !== "limit").map((id) => api.deleteFollowUp(appId, token, id).catch(logError)));
   try {
-    for (let i = 0; i < MAX_FOLLOW_UPS; i++) {
-      const id = await api.followUp(appId, token, `Securing proof ${Math.min(i + 1, EXPECTED_FOLLOW_UPS)}/${EXPECTED_FOLLOW_UPS}`);
+    // allSettled, so every posted one is deleted even if another fails.
+    const settled = await Promise.allSettled(Array.from({ length: BURST }, post));
+    const burst = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+    await remove(burst);
+    if (burst.length < BURST) throw (settled.find((s) => s.status === "rejected") as PromiseRejectedResult).reason;
+    if (burst.includes("limit")) return true;
+    for (let i = BURST; i < MAX_FOLLOW_UPS; i++) {
+      const id = await post();
       if (id === "limit") return true;
-      // Deleted at once, so at most one hidden message shows at a time, in place of "thinking".
-      await pause(SHOW_EACH_MS);
-      await api.deleteFollowUp(appId, token, id).catch(logError);
+      await remove([id]);
     }
   } catch (error) {
     logError(error);

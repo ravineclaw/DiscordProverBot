@@ -37,6 +37,8 @@ export interface Interaction {
   channel_id?: string;
   user?: User;
   member?: { user: User };
+  /** Install type ("0" server, "1" user) mapped to the ID it was installed for. */
+  authorizing_integration_owners?: Record<string, string>;
   data?: {
     type: number;
     target_id: string;

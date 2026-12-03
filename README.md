@@ -2,7 +2,7 @@
 
 Independently verifiable proofs of Discord messages.
 
-**Status: the bot is written but has not been run against Discord. The verifier page is written and tested with made-up samples only.**
+**Status: the bot works against Discord in testing but is not hosted yet, so it only runs while started by hand. The verifier is live and checks real proofs. Proving attachment contents with hardware is planned.**
 
 ## How it works
 
@@ -11,6 +11,8 @@ Discord signs every HTTP interaction request with Ed25519. When someone runs the
 The bot stores nothing itself. It DMs the proof to the person who ran the command and, if `LOG_CHANNEL_ID` is set, posts a copy with who ran it to that channel.
 
 Verifier: https://ravineclaw.github.io/DiscordProverBot/
+
+GitHub Pages publishes `docs/` from `main` unchanged, so the live page is byte for byte the file in this repository. The about page shows how to check that.
 
 ## What is and isn't proven
 
@@ -23,7 +25,7 @@ Not proven:
 
 - That no other messages sit between the ones shown
 - What a message said before an earlier edit
-- The bytes of an attachment. The bot saves a copy of each attachment in the proof file, up to Discord's 10 MiB upload limit, but Discord does not sign those copies. The verifier checks them against the signed size and dimensions only
+- The bytes of an attachment. The bot saves a copy of each attachment in the proof file, up to Discord's 10 MiB upload limit, but Discord does not sign those copies. The verifier checks them against the signed size and dimensions only. Proving the bytes with hardware is planned
 
 ## Running the bot
 

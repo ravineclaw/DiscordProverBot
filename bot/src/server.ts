@@ -53,7 +53,8 @@ export function createInteractionServer(options: ServerOptions): Server {
     if (interaction.type !== 2 || !message || !invoker) return end(res, 400);
     if (isReplay(interaction.id, Number(timestamp))) return end(res, 401);
 
-    respond(res, ephemeral("Creating proof, check your DMs."));
+    // Discord needs an answer within 3 seconds. This hidden one is deleted once the DM is sent.
+    respond(res, DEFERRED_EPHEMERAL);
     const proof = buildProof(timestamp, signature, body, options.publicKeyHex);
     await options.prove({ interaction, message, invoker, proof });
   }
@@ -82,7 +83,7 @@ function header(req: IncomingMessage, name: string): string {
   return typeof value === "string" ? value : "";
 }
 
-const ephemeral = (content: string) => ({ type: 4, data: { content, flags: 64 } });
+const DEFERRED_EPHEMERAL = { type: 5, data: { flags: 64 } };
 
 function respond(res: ServerResponse, body: unknown): void {
   res.writeHead(200, { "Content-Type": "application/json" });

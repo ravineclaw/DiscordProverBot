@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { DiscordApi } from "../src/discord.ts";
 import type { Download } from "../src/proof.ts";
 import { deliverProof, type ProveRequest } from "../src/prove.ts";
-import { buildSummary, MESSAGE_LIMIT } from "../src/summary.ts";
+import type { OutgoingMessage } from "../src/discord.ts";
+import { buildProofMessage, DESCRIPTION_LIMIT } from "../src/summary.ts";
 import type { Interaction, Message } from "../src/types.ts";
 
 const interaction: Interaction = {
@@ -32,99 +33,122 @@ const noDownload: Download = async () => {
   throw new Error("no downloads in this test");
 };
 
-function fakeApi(failOn?: keyof DiscordApi) {
-  const calls: string[] = [];
-  const step = async (name: keyof DiscordApi, detail = "") => {
-    calls.push(`${name} ${detail}`.trim());
-    if (name === failOn) throw new Error(`${name} failed`);
-    return "id";
-  };
-  const api: DiscordApi = {
-    openDm: () => step("openDm"),
-    send: (_channel, _content, file) => step("send", file?.name),
-    delete: async () => void (await step("delete")),
-    editReply: async (_app, _token, content) => void (await step("editReply", content)),
-  };
-  return { api, calls };
+interface Embed {
+  author: { name: string; icon_url: string };
+  description: string;
+  fields: { name: string; value: string }[];
+  timestamp: string;
 }
+const embedOf = (m: OutgoingMessage) => (m.embeds as Embed[])[0]!;
+const field = (m: OutgoingMessage, name: string) => embedOf(m).fields.find((f) => f.name === name)?.value;
+const buttons = (m: OutgoingMessage) =>
+  (m.components as { components: { label: string; url: string }[] }[])[0]!.components.map((b) => `${b.label} ${b.url}`);
 
-test("sends the placeholder, deletes it, then sends the proof", async () => {
-  const { api, calls } = fakeApi();
-  await deliverProof(api, noDownload, request, { verifierUrl: "https://example.test/" });
-  assert.deepEqual(calls, [
-    "openDm",
-    "send",
-    "delete",
-    "send message-9.proof.json",
-    "editReply Sent to your DMs.",
-  ]);
-});
-
-test("says so in the ephemeral reply when the DM fails", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const { api, calls } = fakeApi("send");
-  await deliverProof(api, noDownload, request, { verifierUrl: "https://example.test/" });
-  assert.match(calls.at(-1)!, /^editReply Couldn't DM you/);
-});
-
+// Records every call in order. Waiting is recorded instead of done.
 function recordingApi(failDm = false) {
-  const sent: { channel: string; content: string; file?: string }[] = [];
+  const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string }[] = [];
+  let next = 0;
   const api: DiscordApi = {
     openDm: async () => {
+      calls.push({ call: "openDm" });
       if (failDm) throw new Error("no DMs");
       return "dm";
     },
-    send: async (channel, content, file) => {
-      sent.push({ channel, content, file: file?.name });
-      return "id";
+    send: async (channel, message, file) => {
+      calls.push({ call: "send", channel, message, file: file?.name });
+      return `m${next++}`;
     },
-    delete: async () => {},
-    editReply: async () => {},
+    edit: async (channel, id, message, file) => {
+      calls.push({ call: `edit ${id}`, channel, message, file: file?.name });
+    },
+    editReply: async (_app, _token, content) => void calls.push({ call: `editReply ${content}` }),
+    deleteReply: async () => void calls.push({ call: "deleteReply" }),
   };
-  return { api, sent };
+  const options = (logChannelId?: string) => ({
+    verifierUrl: "https://example.test/",
+    logChannelId,
+    now: () => 1_800_000_060_000,
+    wait: async (ms: number) => void calls.push({ call: `wait ${ms}` }),
+  });
+  return { api, calls, options };
 }
 
-test("posts a copy of the proof to the log channel, with who ran it", async () => {
-  const { api, sent } = recordingApi();
-  await deliverProof(api, noDownload, request, { verifierUrl: "https://example.test/", logChannelId: "log" });
-  const [dm, log] = sent.filter((s) => s.file);
-  assert.equal(dm!.channel, "dm");
-  assert.equal(log!.channel, "log");
-  assert.equal(log!.file, dm!.file);
-  assert.doesNotMatch(dm!.content, /Run by/);
-  assert.match(log!.content, /Run by: u \(u\), ID `5`\nDM: sent/);
-  assert.ok(log!.content.includes(dm!.content.split("\n").at(-2)!));
+test("DMs the embed at once and adds the file when the token expires", async () => {
+  const { api, calls, options } = recordingApi();
+  await deliverProof(api, noDownload, request, options());
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "edit m0"]);
+  const [, first, , , last] = calls;
+  assert.equal(first!.file, undefined);
+  assert.equal(field(first!.message!, "File"), "Will be sent <t:1800000900:R>");
+  assert.equal(last!.file, "message-9.proof.json");
+  assert.equal(field(last!.message!, "File"), undefined);
+});
+
+test("leaves an error in the hidden reply when the DM fails", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { api, calls, options } = recordingApi(true);
+  await deliverProof(api, noDownload, request, options());
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "editReply Couldn't DM you. Allow DMs from this app and try again."]);
+});
+
+test("posts the same to the log channel, with who ran it", async () => {
+  const { api, calls, options } = recordingApi();
+  await deliverProof(api, noDownload, request, options("log"));
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "send", "deleteReply", "wait 840000", "edit m0", "edit m1"]);
+  const dm = calls[5]!, log = calls[6]!;
+  assert.equal(dm.channel, "dm");
+  assert.equal(log.channel, "log");
+  assert.equal(log.file, dm.file);
+  assert.equal(field(dm.message!, "Run by"), undefined);
+  assert.equal(field(log.message!, "Run by"), "<@5> `5`");
+  assert.equal(field(log.message!, "DM"), undefined);
+  assert.equal(embedOf(log.message!).description, embedOf(dm.message!).description);
 });
 
 test("still logs the proof when the DM fails", async (t) => {
   t.mock.method(console, "error", () => {});
-  const { api, sent } = recordingApi(true);
-  await deliverProof(api, noDownload, request, { verifierUrl: "https://example.test/", logChannelId: "log" });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0]!.channel, "log");
-  assert.match(sent[0]!.content, /DM: failed/);
+  const { api, calls, options } = recordingApi(true);
+  await deliverProof(api, noDownload, request, options("log"));
+  const sends = calls.filter((c) => c.call === "send" || c.call.startsWith("edit "));
+  assert.deepEqual(sends.map((c) => c.channel), ["log", "log"]);
+  assert.equal(field(sends[1]!.message!, "DM"), "Failed");
+  assert.equal(sends[1]!.file, "message-9.proof.json");
 });
 
-test("the log copy stays within Discord's message limit", () => {
-  const long = { ...message, content: "x".repeat(5000) };
-  const summary = buildSummary(interaction, long, 1_800_000_000, "https://example.test/", undefined,
-    { invoker: { id: "5", username: "u".repeat(32), global_name: "g".repeat(32) }, delivered: true });
-  assert.ok(summary.length <= MESSAGE_LIMIT);
+test("the embed shows the message, its times and links", () => {
+  const m = buildProofMessage(interaction, { ...message, edited_timestamp: "2026-12-01T10:05:00+00:00" },
+    1_800_000_000, "https://example.test/");
+  const embed = embedOf(m);
+  assert.equal(embed.author.name, "some_one");
+  assert.match(embed.author.icon_url, /embed\/avatars\/\d\.png$/);
+  assert.equal(embed.description, "hello");
+  assert.equal(field(m, "Sent"), `<t:${Date.parse(message.timestamp) / 1000}:f>`);
+  assert.ok(field(m, "Edited"));
+  assert.equal(field(m, "File"), undefined);
+  assert.equal(embed.timestamp, new Date(1_800_000_000_000).toISOString());
+  assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
 });
 
-test("summary names the message and links to it", () => {
-  const summary = buildSummary(interaction, message, 1_800_000_000, "https://example.test/");
-  assert.match(summary, /some\\_one/);
-  assert.match(summary, /https:\/\/discord\.com\/channels\/2\/3\/9/);
-  assert.match(summary, /Edited: no/);
-  assert.match(summary, /<t:1800000900:t>/);
+test("the embed leaves out what does not apply and marks webhooks and forwards", () => {
+  const plain = buildProofMessage({ ...interaction, guild_id: undefined }, message, 1_800_000_000, "https://example.test/");
+  assert.equal(field(plain, "Edited"), undefined);
+  assert.equal(field(plain, "Attachments"), undefined);
+  assert.match(buttons(plain)[1]!, /channels\/@me\/3\/9$/);
+
+  const named = { ...message, author: { id: "7", username: "bob", global_name: "Bob", avatar: "a".repeat(32) } };
+  assert.equal(embedOf(buildProofMessage(interaction, named, 0, "x")).author.name, "Bob (@bob)");
+  assert.match(embedOf(buildProofMessage(interaction, named, 0, "x")).author.icon_url, /avatars\/7\/a{32}\.png/);
+  const hook = { ...named, webhook_id: "1" };
+  assert.equal(embedOf(buildProofMessage(interaction, hook, 0, "x")).author.name, "Bob · webhook");
+
+  const forward = { ...message, content: "", message_snapshots: [{ message: { content: "original" } }] };
+  assert.equal(embedOf(buildProofMessage(interaction, forward, 0, "x")).description, "-# ↪ Forwarded\noriginal");
 });
 
-test("summary cuts long content and keeps it inside its code block", () => {
-  const long = { ...message, content: "```\n" + "😀".repeat(3000) };
-  const summary = buildSummary(interaction, long, 1_800_000_000, "https://example.test/");
-  assert.ok(summary.length <= MESSAGE_LIMIT);
-  assert.match(summary, /cut off/);
-  assert.equal(summary.split("```").length, 3);
-  assert.ok(summary.isWellFormed());
+test("long content is cut to fit the embed", () => {
+  const long = { ...message, content: "😀".repeat(3000) };
+  const { description } = embedOf(buildProofMessage(interaction, long, 1_800_000_000, "https://example.test/"));
+  assert.ok(description.length <= DESCRIPTION_LIMIT);
+  assert.match(description, /full text is in the file/);
+  assert.ok(description.isWellFormed());
 });

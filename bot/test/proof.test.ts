@@ -78,15 +78,16 @@ test("the DM file holds the saved attachments and the summary names skipped ones
   t.mock.method(console, "error", () => {});
   const files = [file("a", 5), file("b", 5)];
   const { download } = fakeDownload(files, ["b"]);
-  const sent: { content: string; data?: string }[] = [];
+  const sent: { text: string; data?: string }[] = [];
   const api: DiscordApi = {
     openDm: async () => "dm",
-    send: async (_c, content, f) => {
-      sent.push({ content, data: f?.data });
+    send: async (_c, message, f) => {
+      sent.push({ text: JSON.stringify(message.embeds ?? message.content), data: f?.data });
       return "id";
     },
-    delete: async () => {},
+    edit: async (_c, _id, message, f) => void sent.push({ text: JSON.stringify(message.embeds), data: f?.data }),
     editReply: async () => {},
+    deleteReply: async () => {},
   };
   const message: Message = {
     id: "9", channel_id: "3", author: { id: "7", username: "x" }, timestamp: "2026-12-01T10:00:00Z", attachments: files,
@@ -95,9 +96,9 @@ test("the DM file holds the saved attachments and the summary names skipped ones
     interaction: { id: "1", application_id: "1", type: 2, token: "t", channel_id: "3" },
     message, invoker: { id: "5", username: "u" }, proof: newProof(),
   };
-  await deliverProof(api, download, request, { verifierUrl: "https://example.test/" });
+  await deliverProof(api, download, request, { verifierUrl: "https://example.test/", wait: async () => {} });
   const last = sent.at(-1)!;
-  assert.match(last.content, /Attachments: 2, 1 saved in the file/);
-  assert.match(last.content, /Not saved: b\.bin \\\(download failed\\\)/);
+  assert.match(last.text, /1 of 2 saved in the file/);
+  assert.ok(last.text.includes(JSON.stringify("Not saved: b.bin \\(download failed\\)").slice(1, -1)));
   assert.deepEqual(JSON.parse(last.data!).attachments.map((s: { id: string }) => s.id), ["a"]);
 });

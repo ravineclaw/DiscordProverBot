@@ -3,11 +3,24 @@ const API = "https://discord.com/api/v10";
 // Message flag that stops links from turning into previews.
 const SUPPRESS_EMBEDS = 1 << 2;
 
+/** A message to send. Plain text gets no link previews; embeds are sent as given. */
+export interface OutgoingMessage {
+  content?: string;
+  embeds?: unknown[];
+  components?: unknown[];
+}
+
+export interface ProofFile {
+  name: string;
+  data: string;
+}
+
 export interface DiscordApi {
   openDm(userId: string): Promise<string>;
-  send(channelId: string, content: string, file?: { name: string; data: string }): Promise<string>;
-  delete(channelId: string, messageId: string): Promise<void>;
+  send(channelId: string, message: OutgoingMessage, file?: ProofFile): Promise<string>;
+  edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile): Promise<void>;
   editReply(applicationId: string, token: string, content: string): Promise<void>;
+  deleteReply(applicationId: string, token: string): Promise<void>;
 }
 
 export async function request(
@@ -44,6 +57,21 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+function messageInit(method: string, message: OutgoingMessage, file?: ProofFile): RequestInit {
+  const flags = message.embeds?.length ? 0 : SUPPRESS_EMBEDS;
+  const payload = {
+    ...message,
+    flags,
+    allowed_mentions: { parse: [] },
+    ...(file ? { attachments: [{ id: 0, filename: file.name }] } : {}),
+  };
+  if (!file) return json(method, payload);
+  const form = new FormData();
+  form.set("payload_json", JSON.stringify(payload));
+  form.set("files[0]", new Blob([file.data], { type: "application/json" }), file.name);
+  return { method, body: form };
+}
+
 export function discordApi(botToken: string): DiscordApi {
   return {
     async openDm(userId) {
@@ -51,25 +79,21 @@ export function discordApi(botToken: string): DiscordApi {
       return ((await response.json()) as { id: string }).id;
     },
 
-    async send(channelId, content, file) {
-      const payload = { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] } };
-      let init = json("POST", payload);
-      if (file) {
-        const form = new FormData();
-        form.set("payload_json", JSON.stringify(payload));
-        form.set("files[0]", new Blob([file.data], { type: "application/json" }), file.name);
-        init = { method: "POST", body: form };
-      }
-      const response = await request(`/channels/${channelId}/messages`, init, botToken);
+    async send(channelId, message, file) {
+      const response = await request(`/channels/${channelId}/messages`, messageInit("POST", message, file), botToken);
       return ((await response.json()) as { id: string }).id;
     },
 
-    async delete(channelId, messageId) {
-      await request(`/channels/${channelId}/messages/${messageId}`, { method: "DELETE" }, botToken);
+    async edit(channelId, messageId, message, file) {
+      await request(`/channels/${channelId}/messages/${messageId}`, messageInit("PATCH", message, file), botToken);
     },
 
     async editReply(applicationId, token, content) {
       await request(`/webhooks/${applicationId}/${token}/messages/@original`, json("PATCH", { content }));
+    },
+
+    async deleteReply(applicationId, token) {
+      await request(`/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
     },
   };
 }

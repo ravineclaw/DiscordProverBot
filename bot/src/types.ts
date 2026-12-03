@@ -2,6 +2,7 @@ export interface User {
   id: string;
   username: string;
   global_name?: string | null;
+  avatar?: string | null;
   bot?: boolean;
 }
 
@@ -24,7 +25,7 @@ export interface Message {
   edited_timestamp?: string | null;
   webhook_id?: string;
   attachments?: Attachment[];
-  message_snapshots?: { message: { attachments?: Attachment[] } }[];
+  message_snapshots?: { message: { content?: string; attachments?: Attachment[] } }[];
 }
 
 export interface Interaction {

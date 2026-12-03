@@ -52,11 +52,11 @@ test("rejects bad signatures and timestamps that are not digits", async () => {
   assert.equal((await post('{"type":1}', "")).status, 401);
 });
 
-test("replies ephemerally and produces a proof over the exact bytes", async () => {
+test("defers a hidden reply and produces a proof over the exact bytes", async () => {
   const body = command("100");
   const response = await post(body);
   const reply = (await response.json()) as { type: number; data: { flags: number } };
-  assert.equal(reply.type, 4);
+  assert.equal(reply.type, 5);
   assert.equal(reply.data.flags, 64);
 
   const { proof, invoker } = proved.at(-1)!;

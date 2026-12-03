@@ -141,6 +141,8 @@ async function post(
 }
 
 const MAX_FOLLOW_UPS = 20;
+// How many follow-ups Discord allowed per interaction when tested on 2026-12-03. Only used for the count shown.
+const EXPECTED_FOLLOW_UPS = 6;
 
 /**
  * Posts hidden follow-ups until Discord refuses any more, then deletes them. Deleting
@@ -150,7 +152,7 @@ const MAX_FOLLOW_UPS = 20;
 export async function useUpFollowUps(api: DiscordApi, appId: string, token: string): Promise<boolean> {
   try {
     for (let i = 0; i < MAX_FOLLOW_UPS; i++) {
-      const id = await api.followUp(appId, token);
+      const id = await api.followUp(appId, token, `Securing proof ${Math.min(i + 1, EXPECTED_FOLLOW_UPS)}/${EXPECTED_FOLLOW_UPS}`);
       if (id === "limit") return true;
       // Deleted at once, so at most one hidden message shows at a time, in place of "thinking".
       await api.deleteFollowUp(appId, token, id).catch(logError);

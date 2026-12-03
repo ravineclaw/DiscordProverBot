@@ -54,6 +54,7 @@ const buttons = (m: OutgoingMessage) =>
 function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimit = Infinity) {
   const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string }[] = [];
   const followUps: string[] = [];
+  const shown: string[] = [];
   let next = 0;
   const api: DiscordApi = {
     openDm: async () => {
@@ -76,7 +77,8 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
       calls.push({ call: `check ${rejected ? "dead" : "alive"}` });
       return rejected;
     },
-    followUp: async () => {
+    followUp: async (_app, _token, content) => {
+      shown.push(content);
       const sent = followUps.filter((f) => f.startsWith("post")).length;
       if (sent >= followUpLimit) return followUps.push("limit"), "limit";
       followUps.push(`post f${sent}`);
@@ -90,7 +92,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
     now: () => 1_800_000_060_000,
     wait: async (ms: number) => void calls.push({ call: `wait ${ms}` }),
   });
-  return { api, calls, options, followUps };
+  return { api, calls, options, followUps, shown };
 }
 
 test("DMs the card at once, then sends the finished proof as a new message so it notifies", async () => {
@@ -228,10 +230,11 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
 });
 
 test("once the token's follow-ups are used up, the file is sent at once", async () => {
-  const { api, calls, options, followUps } = recordingApi(false, [], 2);
+  const { api, calls, options, followUps, shown } = recordingApi(false, [], 2);
   await deliverProof(api, request, options());
   // Each one is deleted before the next, so only one shows at a time.
   assert.deepEqual(followUps, ["post f0", "delete f0", "post f1", "delete f1", "limit"]);
+  assert.deepEqual(shown, ["Securing proof 1/6", "Securing proof 2/6", "Securing proof 3/6"]);
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);

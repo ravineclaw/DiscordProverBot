@@ -33,7 +33,7 @@ export interface DiscordApi {
   /** True only when Discord rejects the interaction token, so it can no longer be used. */
   tokenRejected(applicationId: string, token: string): Promise<boolean>;
   /** Posts a hidden follow-up and returns its ID, or "limit" once Discord refuses any more. */
-  followUp(applicationId: string, token: string): Promise<string | "limit">;
+  followUp(applicationId: string, token: string, content: string): Promise<string | "limit">;
   deleteFollowUp(applicationId: string, token: string, messageId: string): Promise<void>;
 }
 
@@ -121,12 +121,12 @@ export function discordApi(botToken: string): DiscordApi {
       await request(`/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
     },
 
-    async followUp(applicationId, token) {
+    async followUp(applicationId, token, content) {
       const path = `/webhooks/${applicationId}/${token}?wait=true`;
       // Discord answers the refused one with a 400, which request() would throw, so this checks the code itself.
       for (let attempt = 0; attempt < 5; attempt++) {
         const response = await fetch(API + path, {
-          ...json("POST", { content: "Securing proof…", flags: EPHEMERAL, allowed_mentions: { parse: [] } }),
+          ...json("POST", { content, flags: EPHEMERAL, allowed_mentions: { parse: [] } }),
           signal: AbortSignal.timeout(15_000),
         });
         const body = (await response.json().catch(() => ({}))) as { id?: string; code?: number; retry_after?: number };

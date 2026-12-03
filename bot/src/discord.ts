@@ -4,6 +4,8 @@ const API = "https://discord.com/api/v10";
 const SUPPRESS_EMBEDS = 1 << 2;
 // Message flag for layouts built only from components, with no content or embeds.
 const COMPONENTS_V2 = 1 << 15;
+// Message flag for replies only the person who ran the command can see.
+const EPHEMERAL = 1 << 6;
 
 /**
  * A message to send. Plain text gets no link previews; embeds are sent as given.
@@ -30,7 +32,13 @@ export interface DiscordApi {
   delete(channelId: string, messageId: string): Promise<void>;
   /** True only when Discord rejects the interaction token, so it can no longer be used. */
   tokenRejected(applicationId: string, token: string): Promise<boolean>;
+  /** Posts a hidden follow-up and returns its ID, or "limit" once Discord refuses any more. */
+  followUp(applicationId: string, token: string): Promise<string | "limit">;
+  deleteFollowUp(applicationId: string, token: string, messageId: string): Promise<void>;
 }
+
+// "This interaction has hit the maximum number of follow up messages".
+const FOLLOW_UP_LIMIT_CODE = 40094;
 
 // Invalid Webhook Token and Unknown Webhook. Anything else, including a 404 for a deleted reply, means the token may still work.
 const DEAD_TOKEN_CODES = new Set([50027, 10015]);
@@ -111,6 +119,30 @@ export function discordApi(botToken: string): DiscordApi {
 
     async deleteReply(applicationId, token) {
       await request(`/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
+    },
+
+    async followUp(applicationId, token) {
+      const path = `/webhooks/${applicationId}/${token}?wait=true`;
+      // Discord answers the refused one with a 400, which request() would throw, so this checks the code itself.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const response = await fetch(API + path, {
+          ...json("POST", { content: "Securing proof…", flags: EPHEMERAL, allowed_mentions: { parse: [] } }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const body = (await response.json().catch(() => ({}))) as { id?: string; code?: number; retry_after?: number };
+        if (response.status === 429) {
+          await new Promise((resolve) => setTimeout(resolve, (body.retry_after ?? 1) * 1000));
+          continue;
+        }
+        if (response.ok && body.id) return body.id;
+        if (body.code === FOLLOW_UP_LIMIT_CODE) return "limit";
+        throw new Error(`Follow-up failed: ${response.status} ${body.code ?? ""}`);
+      }
+      throw new Error("Follow-up rate limited");
+    },
+
+    async deleteFollowUp(applicationId, token, messageId) {
+      await request(`/webhooks/${applicationId}/${token}/messages/${messageId}`, { method: "DELETE" });
     },
 
     async tokenRejected(applicationId, token) {

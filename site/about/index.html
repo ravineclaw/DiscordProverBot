@@ -34,7 +34,7 @@
 <ol>
   <li>Right click a message, or hold it on mobile.</li>
   <li>Choose Apps, then Prove message.</li>
-  <li>The bot DMs you the message at once, and adds the .proof.json file 15 minutes later.</li>
+  <li>The bot DMs you the message with a .proof.json file.</li>
   <li>Drop the file on the <a href="../index.html">verifier</a>.</li>
 </ol>
 
@@ -48,7 +48,7 @@
   <li>Attachment contents are not signed. Proving them with hardware is planned.</li>
   <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
   <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
-  <li>The file arrives 15 minutes after the command, because it holds a token that works until then.</li>
+  <li>The file holds a Discord token that stays valid for 15 minutes and can't be cancelled. Before sending the file, the bot uses up everything that token could post, so it can't be misused. If that fails, the file is held back until the token expires.</li>
 </ul>
 
 <h2 id="check">Checking this site</h2>

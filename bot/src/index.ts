@@ -16,11 +16,9 @@ if (application.id !== required("DISCORD_APPLICATION_ID")) {
 
 const api = discordApi(botToken);
 const port = Number(process.env.PORT || 3000);
-const idList = (value = "") => new Set(value.split(",").map((id) => id.trim()).filter((id) => /^[0-9]+$/.test(id)));
 
 const options: DeliverOptions = {
   verifierUrl: VERIFIER_URL,
-  instantUserIds: idList(process.env.INSTANT_USER_IDS),
   limits: new PendingLimits(),
   store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),
 };

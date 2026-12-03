@@ -48,8 +48,12 @@ const buttons = (m: OutgoingMessage) =>
 
 // Records every call in order. Waiting is recorded instead of done.
 // tokenAnswers lists what each token check returns; once it runs out, the token is rejected.
-function recordingApi(failDm = false, tokenAnswers: boolean[] = []) {
+// followUpLimit is how many follow-ups Discord accepts before refusing; by default it never
+// refuses, so the token can't be used up and the proof waits. Follow-ups are kept apart in
+// followUps so the other call lists stay short.
+function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimit = Infinity) {
   const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string }[] = [];
+  const followUps: string[] = [];
   let next = 0;
   const api: DiscordApi = {
     openDm: async () => {
@@ -72,6 +76,13 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = []) {
       calls.push({ call: `check ${rejected ? "dead" : "alive"}` });
       return rejected;
     },
+    followUp: async () => {
+      const sent = followUps.filter((f) => f.startsWith("post")).length;
+      if (sent >= followUpLimit) return followUps.push("limit"), "limit";
+      followUps.push(`post f${sent}`);
+      return `f${sent}`;
+    },
+    deleteFollowUp: async (_app, _token, id) => void followUps.push(`delete ${id}`),
   };
   const options = (limits?: PendingLimits) => ({
     verifierUrl: "https://example.test/",
@@ -79,7 +90,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = []) {
     now: () => 1_800_000_060_000,
     wait: async (ms: number) => void calls.push({ call: `wait ${ms}` }),
   });
-  return { api, calls, options };
+  return { api, calls, options, followUps };
 }
 
 test("DMs the card at once, then sends the finished proof as a new message so it notifies", async () => {
@@ -216,9 +227,10 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
   assert.ok(total <= 6000, `embed is ${total} characters`);
 });
 
-test("listed users get the file at once, with no waiting", async () => {
-  const { api, calls, options } = recordingApi();
-  await deliverProof(api, request, { ...options(), instantUserIds: new Set(["5"]) });
+test("once the token's follow-ups are used up, the file is sent at once", async () => {
+  const { api, calls, options, followUps } = recordingApi(false, [], 2);
+  await deliverProof(api, request, options());
+  assert.deepEqual(followUps, ["post f0", "post f1", "limit", "delete f0", "delete f1"]);
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
@@ -254,4 +266,12 @@ test("proofs left on disk by a restart are finished", async () => {
 test("the store refuses names that are not interaction IDs", () => {
   const store = fileStore(mkdtempSync(join(tmpdir(), "pending-")));
   assert.throws(() => store.remove("../x"), /Bad interaction ID/);
+});
+
+test("if the follow-ups can't be used up, the proof waits for the token to die", async () => {
+  const { api, calls, options, followUps } = recordingApi();
+  await deliverProof(api, request, options());
+  assert.equal(followUps.filter((f) => f.startsWith("post")).length, 20);
+  assert.equal(followUps.filter((f) => f.startsWith("delete")).length, 20);
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
 });

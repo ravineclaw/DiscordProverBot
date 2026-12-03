@@ -29,7 +29,7 @@ Not proven:
 
 ## Running the bot
 
-Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in. `INSTANT_USER_IDS` and `PENDING_DIR` are optional. Then:
+Needs Node 22.18 or newer. Copy `.env.example` to `.env` and fill it in. `PENDING_DIR` is optional. Then:
 
 ```sh
 cd bot

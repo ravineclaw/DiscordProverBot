@@ -44,8 +44,6 @@ export class PendingLimits {
 export interface DeliverOptions {
   verifierUrl: string;
   limits?: PendingLimits;
-  /** Users whose proofs are sent at once, without waiting for the token to expire. */
-  instantUserIds?: Set<string>;
   store?: PendingStore;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
@@ -55,10 +53,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const BUSY = "Too many proofs are waiting. Try again in a few minutes.";
 
 /**
- * DMs the proof's embed at once, and adds the file only once Discord rejects
- * the interaction token inside it, so a shared file can't be used to act as
- * the bot.
- * A waiting proof is kept in the store, if one is given, so a restart can finish it.
+ * The proof file holds an interaction token that works for 15 minutes, and Discord
+ * can't revoke it. What it could do is post messages as the app, so the bot first
+ * uses up the token's follow-up limit; after that the file is sent at once. If that
+ * can't be confirmed, the DM waits until Discord rejects the token before adding the
+ * file. A waiting proof is kept in the store, if one is given, so a restart can finish it.
  */
 export async function deliverProof(
   api: DiscordApi,
@@ -112,8 +111,7 @@ async function post(
   const { verifierUrl, store } = options;
   const { application_id: appId, token } = interaction;
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
-  // Listed users get the file at once, with a token inside that still works for 15 minutes.
-  const instant = options.instantUserIds?.has(invoker.id) ?? false;
+  const instant = await useUpFollowUps(api, appId, token);
   const dmFile = instant ? fileOf(message, proof) : undefined;
   let delivered = false;
 
@@ -140,6 +138,29 @@ async function post(
     logError(error);
   }
   await finishProof(api, pending, options);
+}
+
+const MAX_FOLLOW_UPS = 20;
+
+/**
+ * Posts hidden follow-ups until Discord refuses any more, then deletes them. Deleting
+ * them does not give the token its follow-ups back, so it can no longer post anything.
+ * True only once Discord has said the limit is reached.
+ */
+export async function useUpFollowUps(api: DiscordApi, appId: string, token: string): Promise<boolean> {
+  const posted: string[] = [];
+  let used = false;
+  try {
+    for (let i = 0; i < MAX_FOLLOW_UPS && !used; i++) {
+      const id = await api.followUp(appId, token);
+      if (id === "limit") used = true;
+      else posted.push(id);
+    }
+  } catch (error) {
+    logError(error);
+  }
+  for (const id of posted) await api.deleteFollowUp(appId, token, id).catch(logError);
+  return used;
 }
 
 /**

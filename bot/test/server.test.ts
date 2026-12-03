@@ -52,6 +52,19 @@ test("rejects bad signatures and timestamps that are not digits", async () => {
   assert.equal((await post('{"type":1}', "")).status, 401);
 });
 
+test("answers the File link button with the proof file's link", async () => {
+  const link = "https://cdn.discordapp.com/attachments/1/2/message-9.proof.json?ex=6b13e080&is=6b128f00&hm=ab";
+  const body = JSON.stringify({
+    id: "200", application_id: "1", type: 3, token: "t", user: { id: "5", username: "u" },
+    data: { custom_id: "file-link", component_type: 2 },
+    message: { id: "3", attachments: [{ id: "4", filename: "message-9.proof.json", size: 1, url: link }] },
+  });
+  const reply = (await (await post(body)).json()) as { type: number; data: { content: string; flags: number } };
+  assert.equal(reply.type, 4);
+  assert.equal(reply.data.flags, 64 | 4);
+  assert.equal(reply.data.content, `${link}\nExpires <t:${0x6b13e080}:R>`);
+});
+
 test("defers a hidden reply and produces a proof over the exact bytes", async () => {
   const body = command("100");
   const response = await post(body);

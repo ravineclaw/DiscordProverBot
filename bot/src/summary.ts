@@ -110,6 +110,20 @@ function proofField(
   return { name: "Proof file", value: clip(lines.join("\n"), FIELD_LIMIT), inline: false };
 }
 
+/** The button on a sent proof DM that answers with the file's link. */
+export const FILE_LINK_ID = "file-link";
+
+/**
+ * The file's link, signed by Discord when the button was clicked, and when that link expires.
+ * Discord puts the expiry in the link as hex Unix seconds.
+ */
+export function fileLinkReply(message: Message | undefined): string {
+  const file = message?.attachments?.find((a) => a.filename.endsWith(".proof.json"));
+  if (!file) return "No proof file on this message.";
+  const expires = parseInt(new URL(file.url).searchParams.get("ex") ?? "", 16);
+  return Number.isFinite(expires) ? `${file.url}\nExpires <t:${expires}:R>` : file.url;
+}
+
 /**
  * The proof DM: the message as an embed with the proof's details at the bottom, and links.
  * The file is attached once its token is dead.
@@ -130,8 +144,10 @@ export function buildProofMessage(
   const forwarded = message.message_snapshots?.flatMap((s) => s.message.attachments ?? []) ?? [];
   const shown = [...(message.attachments ?? []), ...forwarded];
   const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
+  const buttons: unknown[] = [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))];
+  if (fileState === "sent") buttons.push({ type: 2, style: 2, label: "File link", custom_id: FILE_LINK_ID });
   return {
     embeds: [messageEmbed(message, shown, proofField(fileState, fileAt))],
-    components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
+    components: [{ type: 1, components: buttons }],
   };
 }

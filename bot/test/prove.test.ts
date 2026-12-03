@@ -44,7 +44,7 @@ const embedOf = (m: OutgoingMessage) => (m.embeds as Embed[])[0]!;
 const allText = (m: OutgoingMessage) => `${m.content ?? ""}\n${JSON.stringify(m.embeds)}`;
 const field = (m: OutgoingMessage, name: string) => embedOf(m).fields?.find((f) => f.name === name)?.value;
 const buttons = (m: OutgoingMessage) =>
-  (m.components as { components: { label: string; url: string }[] }[])[0]!.components.map((b) => `${b.label} ${b.url}`);
+  (m.components as { components: { label: string; url?: string; custom_id?: string }[] }[])[0]!.components.map((b) => `${b.label} ${b.url ?? b.custom_id}`);
 
 // Records every call in order. Waiting is recorded instead of done.
 // tokenAnswers lists what each token check returns; once it runs out, the token is rejected.
@@ -156,7 +156,7 @@ test("the message is an embed with avatar, name and @username", () => {
   assert.equal(field(m, "Edited"), `<t:${Date.parse("2026-12-01T10:05:00+00:00") / 1000}:f>`);
   assert.equal(field(m, "Proof file"), undefined);
   assert.equal(m.content, undefined);
-  assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
+  assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9", "File link file-link"]);
 });
 
 test("display names come with the @username, webhooks and forwards are marked", () => {

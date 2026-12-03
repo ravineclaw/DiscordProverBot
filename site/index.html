@@ -48,10 +48,10 @@
   .channel { display: flex; align-items: center; gap: 8px; min-height: 48px; box-sizing: border-box; padding: 8px 16px; border-bottom: 1px solid var(--d-line); color: var(--d-head); font-weight: 600; }
   .channel .ic { color: var(--d-muted); }
   .channel .ic svg { width: 24px; height: 24px; }
-  .channel .title { white-space: nowrap; }
-  .channel .topic { min-width: 0; color: var(--d-muted); font-size: 14px; font-weight: 500; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
-  .channel .where { margin-left: auto; color: var(--d-muted); font-size: 12px; font-weight: 400; text-align: right; }
-  @media (max-width: 600px) { .channel { flex-wrap: wrap; } .channel .where { margin-left: 0; width: 100%; text-align: left; } }
+  .channel .avatar { position: static; width: 24px; height: 24px; font-size: 12px; flex: none; }
+  .channel .title { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 20px; }
+  .channel .title.person { cursor: pointer; }
+  .channel .topic { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; font-weight: 500; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
   .msg { position: relative; padding: 2px 48px 2px 72px; min-height: 22px; outline: none; }
   .msg.first { margin-top: 17px; }
   .msg:hover, .msg.active, .msg:focus-visible { background: var(--d-hover); }
@@ -946,6 +946,36 @@ function conversation(records) {
   return nodes;
 }
 
+// A channel header as Discord draws it: the other person in a DM, otherwise the channel name. IDs are in its right click menu.
+function channelHeader({ guildId, channelId, threadId, parent, name, info }) {
+  const recipients = Array.isArray(info?.recipients) ? info.recipients.filter((u) => isId(u?.id)) : [];
+  const person = !guildId && recipients.length === 1 ? recipients[0] : null;
+  let title = name || "";
+  if (person) title = displayName(person);
+  else if (!guildId && !title) title = recipients.map(displayName).join(", ") || "Direct Message";
+  else if (threadId) title = `${parent || "unknown-channel"} › ${name || "unknown-thread"}`;
+  else if (!title) title = "unknown-channel";
+  const titleNode = el("span", { className: "title" }, title);
+  const lead = person ? avatar(person) : icon(threadId ? "thread" : guildId ? "hash" : "at");
+  if (person) { asUser(lead, person); asUser(titleNode, person); titleNode.classList.add("person"); }
+  const topic = "Only proven messages. Others may sit between them.";
+  const node = el("div", { className: "channel" }, lead, titleNode, tipped(el("span", { className: "topic" }, topic), topic));
+  node.oncontextmenu = (e) => {
+    e.preventDefault();
+    const [x, y] = menuPoint(e, node);
+    menu([
+      person && { label: "Profile", icon: "user", action: () => profile(person, titleNode) },
+      "-",
+      guildId && { label: "Copy Server ID", icon: "id", action: () => copy(guildId) },
+      { label: "Copy Channel ID", icon: "id", action: () => copy(channelId) },
+      threadId && { label: "Copy Thread ID", icon: "id", action: () => copy(threadId) },
+    ], x, y);
+  };
+  return node;
+}
+
+const slice = (where, records) => el("div", { className: "discord" }, channelHeader(where), ...conversation(records));
+
 function renderMessages() {
   // server -> top level channel -> { own messages, threads }
   const servers = new Map();
@@ -959,21 +989,15 @@ function renderMessages() {
     const channel = slot(server, isThread ? info.parent_id : channelId, () => ({ name: "", records: [], threads: new Map() }));
     const target = isThread ? slot(channel.threads, channelId, () => ({ name: "", records: [] })) : channel;
     if (info?.name) target.name = info.name;
+    if (info) target.info = info;
     target.records.push(record);
   }
-  const slice = (guildId, path, thread, where, records) => el("div", { className: "discord" },
-    el("div", { className: "channel" }, icon(thread ? "thread" : guildId ? "hash" : "at"), el("span", { className: "title" }, path),
-      el("span", { className: "topic" }, "Only proven messages. Others may sit between them."),
-      el("span", { className: "where" }, where)),
-    ...conversation(records));
   const out = [];
   for (const [guildId, channels] of servers) {
-    const where = guildId ? `Server ${guildId}` : "Direct message";
     for (const [channelId, channel] of channels) {
-      const name = channel.name || channelId;
-      if (channel.records.length) out.push(slice(guildId, name, false, `${where}, channel ${channelId}`, channel.records));
+      if (channel.records.length) out.push(slice({ guildId, channelId, name: channel.name, info: channel.info }, channel.records));
       for (const [threadId, thread] of channel.threads) {
-        out.push(slice(guildId, `${name} › ${thread.name || threadId}`, true, `${where}, thread ${threadId}`, thread.records));
+        out.push(slice({ guildId, channelId, threadId, parent: channel.name, name: thread.name, info: thread.info }, thread.records));
       }
     }
   }

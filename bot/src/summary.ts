@@ -53,7 +53,12 @@ function messageEmbed(message: Message, attachments: Attachment[], log?: { invok
   const { author } = message;
   // A display name could imitate someone else's handle, so it can't contain @. The real
   // @username follows it, and the name links to the profile by ID.
-  const name = (author.global_name ?? author.username).replaceAll("@", "").trim() || author.username;
+  // NFKC turns look-alikes such as ＠ and ﹫ into @, and hidden format characters (bidi overrides,
+  // zero-width) are dropped so they can't reorder or hide text.
+  const name = (author.global_name ?? author.username)
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\p{Cc}@]/gu, "")
+    .trim() || author.username;
   const embed: Record<string, unknown> = {
     color: BLURPLE,
     // Webhooks are not users, so they get no @username or profile link.

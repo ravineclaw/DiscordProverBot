@@ -232,3 +232,12 @@ test("a display name can't pretend to be another @username", () => {
   const fake = { ...message, author: { id: "7", username: "realuser", global_name: "Admin (@admin)" } };
   assert.equal(embedOf(buildProofMessage(interaction, fake, 0, "x")).author.name, "Admin (admin) (@realuser)");
 });
+
+test("look-alike @ signs and hidden characters are removed from display names", () => {
+  const name = (global_name: string) =>
+    embedOf(buildProofMessage(interaction, { ...message, author: { id: "7", username: "real", global_name } }, 0, "x")).author.name;
+  assert.equal(name("Admin (＠admin)"), "Admin (admin) (@real)");
+  assert.equal(name("Admin (﹫admin)"), "Admin (admin) (@real)");
+  assert.equal(name("A‮dmin​"), "Admin (@real)");
+  assert.equal(name("​@"), "@real");
+});

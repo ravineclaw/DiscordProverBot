@@ -10,6 +10,8 @@ Discord signs every HTTP interaction request with Ed25519. When someone runs the
 
 The bot stores nothing itself. It DMs the proof to the person who ran the command and, if `LOG_CHANNEL_ID` is set, posts a copy with who ran it to that channel.
 
+Verifier: https://ravineclaw.github.io/DiscordProverBot/
+
 ## What is and isn't proven
 
 Proven by Discord's signature:
@@ -42,7 +44,7 @@ The bot listens on `127.0.0.1` only, so put an HTTPS proxy in front of it. In th
 
 | Path | Contents |
 |---|---|
-| `site/` | Verifier page and about page |
+| `site/` | Verifier page and about page. Published to GitHub Pages from the `gh-pages` branch with `git subtree push --prefix site origin gh-pages` |
 | `bot/` | Interactions endpoint and DM logic |
 
 ## License

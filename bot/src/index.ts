@@ -4,7 +4,7 @@ import { deliverProof } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
 
-const VERIFIER_URL = "https://prover.ravineclaw.dev/";
+const VERIFIER_URL = "https://ravineclaw.github.io/DiscordProverBot/";
 
 const botToken = required("DISCORD_BOT_TOKEN");
 const application = await fetchApplication(botToken);

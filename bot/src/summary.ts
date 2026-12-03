@@ -3,23 +3,18 @@ import type { SaveResult } from "./proof.ts";
 import type { Attachment, Interaction, Message, User } from "./types.ts";
 
 export const TOKEN_LIFETIME_SECONDS = 15 * 60;
-/** Room for the message text. Discord allows 4000 characters across all text in a message. */
-export const CONTENT_LIMIT = 3000;
+export const DESCRIPTION_LIMIT = 4096;
 const NOT_SAVED_LIMIT = 300;
+const FIELD_LIMIT = 1024;
 const BLURPLE = 0x5865f2;
-const MAX_GALLERY = 10;
-
-// Component types, from Discord's documentation.
-const ROW = 1, BUTTON = 2, SECTION = 9, TEXT = 10, THUMBNAIL = 11, GALLERY = 12, FILE = 13, SEPARATOR = 14, CONTAINER = 17;
-const LINK_STYLE = 5;
 
 const escapeMarkdown = (text: string) => text.replace(/[\\`*_~|>\[\]()<#:-]/g, "\\$&");
 
 // Do not leave half of a surrogate pair at a cut.
 const cutAt = (text: string, length: number) => text.slice(0, length).replace(/[\ud800-\udbff]$/, "");
+const clip = (text: string, length: number) => (text.length > length ? `${cutAt(text, length - 1)}…` : text);
 
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
-const text = (content: string) => ({ type: TEXT, content });
 
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -29,7 +24,7 @@ function size(bytes: number): string {
 
 function avatarUrl(user: User): string {
   if (user.avatar && /^(a_)?[0-9a-f]{32}$/.test(user.avatar)) {
-    return `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128`;
+    return `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`;
   }
   return `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
 }
@@ -39,73 +34,81 @@ export function messageLink(interaction: Interaction, message: Message): string 
   return `https://discord.com/channels/${interaction.guild_id ?? "@me"}/${channelId}/${message.id}`;
 }
 
-function body(message: Message): string {
+function description(message: Message): string | undefined {
   const forwarded = message.message_snapshots?.[0]?.message;
   const parts = [];
   if (forwarded) parts.push(`-# ↪ Forwarded\n${forwarded.content || "-# No text"}`);
   if (message.content) parts.push(message.content);
-  const all = parts.join("\n\n");
-  if (all.length <= CONTENT_LIMIT) return all;
+  const text = parts.join("\n\n");
+  if (!text) return undefined;
+  if (text.length <= DESCRIPTION_LIMIT) return text;
   const note = "\n-# Cut off here. The full text is in the proof file.";
-  return cutAt(all, CONTENT_LIMIT - note.length) + note;
+  return cutAt(text, DESCRIPTION_LIMIT - note.length) + note;
 }
 
 const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content_type ?? "");
 
-/** The proven message on its own card, drawn close to how Discord shows it. */
-function messageCard(message: Message, attachments: Attachment[]) {
+/** The proven message, drawn like a quoted Discord message. */
+function messageEmbed(message: Message, attachments: Attachment[], log?: { invoker: User; delivered: boolean }) {
   const { author } = message;
-  const times = [`<t:${seconds(message.timestamp)}:f>`];
-  if (message.edited_timestamp) times.push(`edited <t:${seconds(message.edited_timestamp)}:R>`);
-  // A mention shows the name and opens the profile, where the ID can be copied. It pings
-  // nobody because allowed_mentions is empty. Webhooks are not users, so they get a plain name.
-  const header = message.webhook_id
-    ? `**${escapeMarkdown(author.username)}** · Webhook\n-# ${times.join(" · ")}`
-    : `<@${author.id}>\n-# @${escapeMarkdown(author.username)} · ${times.join(" · ")}`;
+  const name = author.global_name ?? author.username;
+  const embed: Record<string, unknown> = {
+    color: BLURPLE,
+    // Webhooks are not users, so they get no @username or profile link.
+    author: message.webhook_id
+      ? { name: `${author.username} (webhook)`, icon_url: avatarUrl(author) }
+      : {
+          name: name === author.username ? `@${author.username}` : `${name} (@${author.username})`,
+          icon_url: avatarUrl(author),
+          // Opens their profile in Discord, which has Copy User ID.
+          url: `https://discord.com/users/${author.id}`,
+        },
+    footer: { text: "Sent" },
+    timestamp: message.timestamp,
+  };
 
-  const parts: unknown[] = [
-    {
-      type: SECTION,
-      components: [text(header)],
-      accessory: { type: THUMBNAIL, media: { url: avatarUrl(author) } },
-    },
-    { type: SEPARATOR, divider: true, spacing: 1 },
-  ];
-  const content = body(message);
-  if (content) parts.push(text(content));
+  const text = description(message);
+  const image = attachments.find(isImage);
+  const others = attachments.filter((a) => a !== image);
+  if (text) embed.description = text;
+  else if (!attachments.length) embed.description = "-# No text";
+  if (image) embed.image = { url: image.url };
 
-  const images = attachments.filter(isImage).slice(0, MAX_GALLERY);
-  if (images.length) {
-    parts.push({ type: GALLERY, items: images.map((a) => ({ media: { url: a.url }, description: cutAt(a.filename, 256) })) });
-  }
-  const others = attachments.filter((a) => !images.includes(a));
-  if (others.length) parts.push(text(others.map((a) => `📎 ${escapeMarkdown(a.filename)} · ${size(a.size)}`).join("\n")));
-  if (!content && !attachments.length) parts.push(text("-# No text"));
-
-  return { type: CONTAINER, accent_color: BLURPLE, components: parts };
-}
-
-function details(signedAt: number, { saved, skipped }: SaveResult, log?: { invoker: User; delivered: boolean }): string {
-  const lines = [`Proven <t:${signedAt}:f>`];
-  const total = saved.length + skipped.length;
-  if (total) {
-    let line = `${saved.length} of ${total} attachments saved in the proof`;
-    if (skipped.length) {
-      const list = skipped.map((s) => `${s.filename} (${s.reason})`).join(", ");
-      line += `. Not saved: ${escapeMarkdown(list.length > NOT_SAVED_LIMIT ? `${cutAt(list, NOT_SAVED_LIMIT)}…` : list)}`;
-    }
-    lines.push(line);
+  const fields = [];
+  if (message.edited_timestamp) fields.push({ name: "Edited", value: `<t:${seconds(message.edited_timestamp)}:f>`, inline: true });
+  if (others.length) {
+    const list = others.map((a) => `📎 ${escapeMarkdown(a.filename)} · ${size(a.size)}`).join("\n");
+    fields.push({ name: "Attachments", value: clip(list, FIELD_LIMIT), inline: false });
   }
   if (log) {
-    // Admins only see this channel. A mention cannot be faked, unlike a display name, and pings nobody.
-    lines.push(`Run by <@${log.invoker.id}>${log.delivered ? "" : ". Their DM failed"}`);
+    // Log channel only. A mention can't be faked and pings nobody; clicking it shows Copy User ID.
+    const dm = log.delivered ? "" : "\n-# Their DM failed";
+    fields.push({ name: "Proved by", value: `<@${log.invoker.id}> @${escapeMarkdown(log.invoker.username)}${dm}`, inline: true });
   }
-  return lines.map((line) => `-# ${line}`).join("\n");
+  if (fields.length) embed.fields = fields;
+  return embed;
+}
+
+function statusLine(
+  signedAt: number,
+  { saved, skipped }: SaveResult,
+  fileState: "waiting" | "sent" | "failed",
+  fileAt: number | undefined,
+): string {
+  const parts = [`Proof of a message, made <t:${signedAt}:f>`];
+  if (fileState === "waiting" && fileAt) parts.push(`file <t:${fileAt}:R>`);
+  if (fileState === "failed") parts.push("file not sent, Discord still accepted the token inside it");
+  const total = saved.length + skipped.length;
+  if (total && saved.length < total) {
+    const list = skipped.map((s) => `${s.filename} (${s.reason})`).join(", ");
+    parts.push(`${saved.length} of ${total} attachments saved. Not saved: ${escapeMarkdown(clip(list, NOT_SAVED_LIMIT))}`);
+  }
+  return `-# ${parts.join(" · ")}`;
 }
 
 /**
- * The proof DM: the message on its card, then the proof details, the file
- * once it can be shared, and links. The log copy adds who ran the command.
+ * The proof DM: a small status line, the message as an embed, and links.
+ * The file is attached once its token is dead. The log copy adds who ran the command.
  */
 export function buildProofMessage(
   interaction: Interaction,
@@ -117,32 +120,18 @@ export function buildProofMessage(
     log,
     fileAt,
     fileState = "sent",
-    fileName = `message-${message.id}.proof.json`,
   }: {
     log?: { invoker: User; delivered: boolean };
     fileAt?: number;
     fileState?: "waiting" | "sent" | "failed";
-    fileName?: string;
   } = {},
 ): OutgoingMessage {
   const forwarded = message.message_snapshots?.flatMap((s) => s.message.attachments ?? []) ?? [];
   const shown = [...(message.attachments ?? []), ...forwarded];
-
-  const file =
-    fileState === "sent"
-      ? { type: FILE, file: { url: `attachment://${fileName}` } }
-      : text(fileState === "waiting" && fileAt
-          ? `-# The proof file will be added here <t:${fileAt}:R>`
-          : "-# The proof file was not sent. Discord still accepted the token inside it.");
-
-  const button = (label: string, url: string) => ({ type: BUTTON, style: LINK_STYLE, label, url });
+  const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
   return {
-    v2: true,
-    components: [
-      messageCard(message, shown),
-      text(details(signedAt, attachments, log)),
-      file,
-      { type: ROW, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] },
-    ],
+    content: statusLine(signedAt, attachments, fileState, fileAt),
+    embeds: [messageEmbed(message, shown, log)],
+    components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
   };
 }

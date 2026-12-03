@@ -82,10 +82,10 @@ test("the DM file holds the saved attachments and the summary names skipped ones
   const api: DiscordApi = {
     openDm: async () => "dm",
     send: async (_c, message, f) => {
-      sent.push({ text: JSON.stringify(message.components ?? message.content), data: f?.data });
+      sent.push({ text: `${message.content}${JSON.stringify(message.embeds)}`, data: f?.data });
       return "id";
     },
-    edit: async (_c, _id, message, f) => void sent.push({ text: JSON.stringify(message.components), data: f?.data }),
+    edit: async (_c, _id, message, f) => void sent.push({ text: `${message.content}${JSON.stringify(message.embeds)}`, data: f?.data }),
     editReply: async () => {},
     deleteReply: async () => {},
     delete: async () => {},
@@ -100,7 +100,7 @@ test("the DM file holds the saved attachments and the summary names skipped ones
   };
   await deliverProof(api, download, request, { verifierUrl: "https://example.test/", wait: async () => {} });
   const last = sent.at(-1)!;
-  assert.match(last.text, /1 of 2 attachments saved in the proof/);
-  assert.ok(last.text.includes(JSON.stringify("Not saved: b.bin \\(download failed\\)").slice(1, -1)));
+  assert.match(last.text, /1 of 2 attachments saved. Not saved: b.bin/);
+  assert.ok(last.text.includes("Not saved: b.bin \\(download failed\\)"));
   assert.deepEqual(JSON.parse(last.data!).attachments.map((s: { id: string }) => s.id), ["a"]);
 });

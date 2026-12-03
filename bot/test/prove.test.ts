@@ -227,3 +227,8 @@ test("edits the waiting DM if the finished proof can't be sent as a new message"
   assert.equal(calls.at(-1)!.call, "edit m0");
   assert.equal(calls.at(-1)!.file, "message-9.proof.json");
 });
+
+test("a display name can't pretend to be another @username", () => {
+  const fake = { ...message, author: { id: "7", username: "realuser", global_name: "Admin (@admin)" } };
+  assert.equal(embedOf(buildProofMessage(interaction, fake, 0, "x")).author.name, "Admin (admin) (@realuser)");
+});

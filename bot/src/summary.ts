@@ -51,7 +51,9 @@ const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content
 /** The proven message, drawn like a quoted Discord message. */
 function messageEmbed(message: Message, attachments: Attachment[], log?: { invoker: User; delivered: boolean }) {
   const { author } = message;
-  const name = author.global_name ?? author.username;
+  // A display name could imitate someone else's handle, so it can't contain @. The real
+  // @username follows it, and the name links to the profile by ID.
+  const name = (author.global_name ?? author.username).replaceAll("@", "").trim() || author.username;
   const embed: Record<string, unknown> = {
     color: BLURPLE,
     // Webhooks are not users, so they get no @username or profile link.

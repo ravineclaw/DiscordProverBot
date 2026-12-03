@@ -2,7 +2,6 @@ import type { KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { buildProof } from "./proof.ts";
 import type { ProveRequest } from "./prove.ts";
-import { FILE_LINK_ID, fileLinkReply } from "./summary.ts";
 import type { Interaction } from "./types.ts";
 import { verifySignature } from "./verify.ts";
 
@@ -49,10 +48,7 @@ export function createInteractionServer(options: ServerOptions): Server {
     if (interaction.type === 1) return respond(res, { type: 1 });
 
     const { data } = interaction;
-    if (interaction.type === 3 && data?.custom_id === FILE_LINK_ID) {
-      return respond(res, { type: 4, data: { content: fileLinkReply(interaction.message), flags: 64 | 4 } });
-    }
-    const message = data?.type === 3 && data.target_id ? data.resolved?.messages?.[data.target_id] : undefined;
+    const message = data?.type === 3 ? data.resolved?.messages?.[data.target_id] : undefined;
     const invoker = interaction.member?.user ?? interaction.user;
     if (interaction.type !== 2 || !message || !invoker) return end(res, 400);
     if (isReplay(interaction.id, Number(timestamp))) return end(res, 401);

@@ -23,10 +23,17 @@ export interface ProofFile {
   data: string;
 }
 
+/** A sent or edited message, with the link to its attached file if it has one. */
+export interface Sent {
+  id: string;
+  fileUrl?: string;
+}
+
 export interface DiscordApi {
   openDm(userId: string): Promise<string>;
-  send(channelId: string, message: OutgoingMessage, file?: ProofFile): Promise<string>;
-  edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile): Promise<void>;
+  send(channelId: string, message: OutgoingMessage, file?: ProofFile): Promise<Sent>;
+  /** Leaves the attached file as it is unless a new one is given. */
+  edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile): Promise<Sent>;
   editReply(applicationId: string, token: string, content: string): Promise<void>;
   deleteReply(applicationId: string, token: string): Promise<void>;
   delete(channelId: string, messageId: string): Promise<void>;
@@ -93,6 +100,11 @@ function messageInit(method: string, message: OutgoingMessage, file?: ProofFile)
   return { method, body: form };
 }
 
+async function sent(response: Response): Promise<Sent> {
+  const { id, attachments } = (await response.json()) as { id: string; attachments?: { url: string }[] };
+  return { id, fileUrl: attachments?.[0]?.url };
+}
+
 export function discordApi(botToken: string): DiscordApi {
   return {
     async openDm(userId) {
@@ -101,12 +113,11 @@ export function discordApi(botToken: string): DiscordApi {
     },
 
     async send(channelId, message, file) {
-      const response = await request(`/channels/${channelId}/messages`, messageInit("POST", message, file), botToken);
-      return ((await response.json()) as { id: string }).id;
+      return sent(await request(`/channels/${channelId}/messages`, messageInit("POST", message, file), botToken));
     },
 
     async edit(channelId, messageId, message, file) {
-      await request(`/channels/${channelId}/messages/${messageId}`, messageInit("PATCH", message, file), botToken);
+      return sent(await request(`/channels/${channelId}/messages/${messageId}`, messageInit("PATCH", message, file), botToken));
     },
 
     async editReply(applicationId, token, content) {

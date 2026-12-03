@@ -37,12 +37,9 @@ export interface Interaction {
   channel_id?: string;
   user?: User;
   member?: { user: User };
-  /** The message a clicked button is on. */
-  message?: Message;
   data?: {
-    type?: number;
-    custom_id?: string;
-    target_id?: string;
+    type: number;
+    target_id: string;
     resolved?: { messages?: Record<string, Message> };
   };
 }

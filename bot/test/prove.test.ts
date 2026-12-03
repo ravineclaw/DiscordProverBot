@@ -44,7 +44,7 @@ const embedOf = (m: OutgoingMessage) => (m.embeds as Embed[])[0]!;
 const allText = (m: OutgoingMessage) => `${m.content ?? ""}\n${JSON.stringify(m.embeds)}`;
 const field = (m: OutgoingMessage, name: string) => embedOf(m).fields?.find((f) => f.name === name)?.value;
 const buttons = (m: OutgoingMessage) =>
-  (m.components as { components: { label: string; url?: string; custom_id?: string }[] }[])[0]!.components.map((b) => `${b.label} ${b.url ?? b.custom_id}`);
+  (m.components as { components: { label: string; url: string }[] }[])[0]!.components.map((b) => `${b.label} ${b.url}`);
 
 // Records every call in order. Waiting is recorded instead of done.
 // tokenAnswers lists what each token check returns; once it runs out, the token is rejected.
@@ -64,10 +64,12 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
     },
     send: async (channel, message, file) => {
       calls.push({ call: "send", channel, message, file: file?.name });
-      return `m${next++}`;
+      const id = `m${next++}`;
+      return { id, fileUrl: file ? `https://cdn.test/${id}` : undefined };
     },
     edit: async (channel, id, message, file) => {
       calls.push({ call: `edit ${id}`, channel, message, file: file?.name });
+      return { id, fileUrl: file ? `https://cdn.test/${id}` : undefined };
     },
     editReply: async (_app, _token, content) => void calls.push({ call: `editReply ${content}` }),
     deleteReply: async () => void calls.push({ call: "deleteReply" }),
@@ -99,20 +101,22 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
 test("DMs the card at once, then sends the finished proof as a new message so it notifies", async () => {
   const { api, calls, options } = recordingApi();
   await deliverProof(api, request, options());
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0", "edit m1"]);
   const first = calls[1], last = calls[5];
   assert.equal(first!.file, undefined);
   assert.match(field(first!.message!, "Proof file")!, /Arrives <t:1800000900:R>/);
   assert.equal(last!.file, "message-9.proof.json");
   assert.equal(field(last!.message!, "Proof file"), undefined);
+  assert.deepEqual(buttons(calls[7]!.message!).at(-1), "Download https://cdn.test/m1");
+  assert.equal(calls[7]!.file, undefined);
 });
 
 test("waits while Discord still accepts the token", async () => {
   const { api, calls, options } = recordingApi(false, [false, false]);
   await deliverProof(api, request, options());
   assert.deepEqual(calls.slice(3).map((c) => c.call),
-    ["wait 840000", "check alive", "wait 30000", "check alive", "wait 30000", "check dead", "send", "delete m0"]);
-  assert.equal(calls.at(-2)!.file, "message-9.proof.json");
+    ["wait 840000", "check alive", "wait 30000", "check alive", "wait 30000", "check dead", "send", "delete m0", "edit m1"]);
+  assert.equal(calls.at(-3)!.file, "message-9.proof.json");
 });
 
 test("never sends the file if the token is never rejected", async (t) => {
@@ -134,7 +138,7 @@ test("refuses when too many proofs are waiting, and frees the slot afterwards", 
   assert.deepEqual(calls.map((c) => c.call), ["editReply Too many proofs are waiting. Try again in a few minutes."]);
   limits.release("5");
   await deliverProof(api, request, options(limits));
-  assert.equal(calls.at(-1)!.call, "delete m0");
+  assert.equal(calls.at(-1)!.call, "edit m1");
   assert.ok(limits.reserve("6"), "the slot was released");
 });
 
@@ -156,7 +160,7 @@ test("the message is an embed with avatar, name and @username", () => {
   assert.equal(field(m, "Edited"), `<t:${Date.parse("2026-12-01T10:05:00+00:00") / 1000}:f>`);
   assert.equal(field(m, "Proof file"), undefined);
   assert.equal(m.content, undefined);
-  assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9", "File link file-link"]);
+  assert.deepEqual(buttons(m), ["Verify https://example.test/", "Open message https://discord.com/channels/2/3/9"]);
 });
 
 test("display names come with the @username, webhooks and forwards are marked", () => {
@@ -200,8 +204,8 @@ test("edits the waiting DM if the finished proof can't be sent as a new message"
     return send(...args);
   };
   await deliverProof(api, request, options());
-  assert.equal(calls.at(-1)!.call, "edit m0");
-  assert.equal(calls.at(-1)!.file, "message-9.proof.json");
+  assert.equal(calls.at(-2)!.call, "edit m0");
+  assert.equal(calls.at(-2)!.file, "message-9.proof.json");
 });
 
 test("a display name can't pretend to be another @username", () => {
@@ -236,7 +240,7 @@ test("once the token's follow-ups are used up, the file is sent at once", async 
   // Each one is deleted before the next, so only one shows at a time.
   assert.deepEqual(followUps, ["post f0", "delete f0", "post f1", "delete f1", "limit"]);
   assert.deepEqual(shown, ["Securing proof 1/6", "Securing proof 2/6", "Securing proof 3/6"]);
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "edit m0", "deleteReply"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
 });
@@ -263,7 +267,7 @@ test("proofs left on disk by a restart are finished", async () => {
   const { api, calls, options } = recordingApi();
   assert.equal(resumePending(api, { ...options(), store }), 1);
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(calls.map((c) => c.call), ["wait 840000", "check dead", "send", "delete old"]);
+  assert.deepEqual(calls.map((c) => c.call), ["wait 840000", "check dead", "send", "delete old", "edit m0"]);
   assert.equal(calls[2]!.file, "message-9.proof.json");
   assert.deepEqual(readdirSync(dir), []);
 });
@@ -278,5 +282,5 @@ test("if the follow-ups can't be used up, the proof waits for the token to die",
   await deliverProof(api, request, options());
   assert.equal(followUps.filter((f) => f.startsWith("post")).length, 20);
   assert.equal(followUps.filter((f) => f.startsWith("delete")).length, 20);
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0", "edit m1"]);
 });

@@ -30,7 +30,7 @@
 <ol>
   <li>Right click a message, or hold it on mobile.</li>
   <li>Choose Apps, then Prove message.</li>
-  <li>The bot sends you a .proof.json file by DM.</li>
+  <li>The bot DMs you the message at once, and adds the .proof.json file 15 minutes later.</li>
   <li>Drop the file on the <a href="../index.html">verifier</a>.</li>
 </ol>
 
@@ -44,7 +44,7 @@
   <li>Attachment contents are not signed.</li>
   <li>If the app is deleted or banned, its key may be gone and proofs can't be checked.</li>
   <li>The file includes details about whoever ran the command. Removing them breaks the signature.</li>
-  <li>The file holds a token that works for 15 minutes. Don't share it before then.</li>
+  <li>The file arrives 15 minutes after the command, because it holds a token that works until then.</li>
 </ul>
 
 <h2>Privacy</h2>

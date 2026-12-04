@@ -2,7 +2,6 @@ import { fileURLToPath } from "node:url";
 import { attestationKey, hashAttachments } from "./attest.ts";
 import { required } from "./config.ts";
 import { discordApi, fetchApplication } from "./discord.ts";
-import { followUpExperiment } from "./experiment.ts";
 import { fileStore } from "./pending.ts";
 import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
@@ -24,12 +23,10 @@ const attestation = process.env.ATTESTATION_KEY ? attestationKey(process.env.ATT
 if (attestation) console.log(`Signing attachment hashes with key ${attestation.publicKeyHex}`);
 else console.log("ATTESTATION_KEY is not set, attachment hashes are not signed");
 
-const pendingDir = process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url));
 const options: DeliverOptions = {
   verifierUrl: VERIFIER_URL,
   limits: new PendingLimits(),
-  store: fileStore(pendingDir),
-  experiment: process.env.FOLLOW_UP_EXPERIMENT ? followUpExperiment(pendingDir) : undefined,
+  store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),
   hashAttachments: attestation
     ? (message, proof) =>
         hashAttachments(message, proof.timestamp, Buffer.from(proof.body_b64, "base64"), attestation.privateKey)

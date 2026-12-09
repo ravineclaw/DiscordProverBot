@@ -299,3 +299,14 @@ test("if the follow-ups can't be used up, the proof waits for the token to die",
   assert.equal(followUps.filter((f) => f.startsWith("delete")).length, 20);
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
 });
+
+test("each use is recorded with how the proof was delivered", async () => {
+  const delivered: string[] = [];
+  const instant = recordingApi(false, [], 2);
+  await deliverProof(instant.api, request, { ...instant.options(), record: (u) => void delivered.push(u.delivery) });
+  const waiting = recordingApi();
+  await deliverProof(waiting.api, request, { ...waiting.options(), record: (u) => void delivered.push(u.delivery) });
+  const noDm = recordingApi(true);
+  await deliverProof(noDm.api, request, { ...noDm.options(), record: (u) => void delivered.push(u.delivery) });
+  assert.deepEqual(delivered, ["instant", "delayed", "no_dm"]);
+});

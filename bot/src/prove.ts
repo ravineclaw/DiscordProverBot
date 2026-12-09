@@ -2,6 +2,7 @@ import type { AttachmentHashes } from "./attest.ts";
 import type { DiscordApi, ProofFile } from "./discord.ts";
 import { proofFileText, type Proof } from "./proof.ts";
 import { buildProofMessage, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
+import { usageOf, type Delivery, type Usage } from "./stats.ts";
 import type { Interaction, Message, User } from "./types.ts";
 
 const CHECK_EVERY_MS = 30_000;
@@ -52,6 +53,8 @@ export interface DeliverOptions {
   pause?: (ms: number) => Promise<void>;
   /** Hashes the attachments and signs the hashes with the bot's key. Runs while the follow-ups are used up. */
   hashAttachments?: (message: Message, proof: Proof) => Promise<AttachmentHashes | undefined>;
+  /** Stores one use for the stats. Errors are logged, never shown to the user. */
+  record?: (usage: Usage) => void;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -72,7 +75,10 @@ export async function deliverProof(
   const { application_id: appId, token } = interaction;
   const fail = (text: string) => api.editReply(appId, token, text).catch(logError);
   const { limits } = options;
-  if (limits && !limits.reserve(invoker.id)) return fail(BUSY);
+  if (limits && !limits.reserve(invoker.id)) {
+    note(options, { interaction, message, invoker, proof }, "busy");
+    return fail(BUSY);
+  }
   try {
     await post(api, { interaction, message, invoker, proof }, options);
   } finally {
@@ -137,6 +143,7 @@ async function post(
     ? api.deleteReply(appId, token)
     : api.editReply(appId, token, "Couldn't DM you. Allow DMs from this app and try again.")
   ).catch(logError);
+  note(options, { interaction, message, invoker, proof }, !delivered ? "no_dm" : instant ? "instant" : "delayed");
   if (!posted.length) return;
 
   const pending = { interaction, message, invoker, proof, posted };
@@ -224,6 +231,14 @@ export function resumePending(api: DiscordApi, options: DeliverOptions): number 
   const waiting = options.store?.list() ?? [];
   for (const pending of waiting) finishProof(api, pending, options).catch(logError);
   return waiting.length;
+}
+
+function note(options: DeliverOptions, r: ProveRequest, delivery: Delivery): void {
+  try {
+    options.record?.(usageOf(r.interaction, r.message, r.invoker, Number(r.proof.timestamp), delivery));
+  } catch (error) {
+    logError(error);
+  }
 }
 
 function logError(error: unknown): void {

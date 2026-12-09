@@ -12,7 +12,8 @@
     "check": "tsc --noEmit -p tsconfig.check.json",
     "test": "node --test test/*.test.ts",
     "start": "node --env-file-if-exists=../.env dist/index.js",
-    "register": "node --env-file-if-exists=../.env src/register.ts"
+    "register": "node --env-file-if-exists=../.env src/register.ts",
+    "report": "node --env-file-if-exists=../.env src/report.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

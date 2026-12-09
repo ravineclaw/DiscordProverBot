@@ -3,6 +3,7 @@ import { attestationKey, hashAttachments } from "./attest.ts";
 import { required } from "./config.ts";
 import { discordApi, fetchApplication } from "./discord.ts";
 import { fileStore } from "./pending.ts";
+import { openStats, statsPath } from "./stats.ts";
 import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from "./prove.ts";
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
@@ -23,10 +24,12 @@ const attestation = process.env.ATTESTATION_KEY ? attestationKey(process.env.ATT
 if (attestation) console.log(`Signing attachment hashes with key ${attestation.publicKeyHex}`);
 else console.log("ATTESTATION_KEY is not set, attachment hashes are not signed");
 
+const stats = openStats(statsPath());
 const options: DeliverOptions = {
   verifierUrl: VERIFIER_URL,
   limits: new PendingLimits(),
   store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),
+  record: (usage) => void stats.record(usage),
   hashAttachments: attestation
     ? (message, proof) =>
         hashAttachments(message, proof.timestamp, Buffer.from(proof.body_b64, "base64"), attestation.privateKey)
@@ -40,4 +43,11 @@ createInteractionServer({
   publicKey: publicKeyFromHex(application.verify_key),
   publicKeyHex: application.verify_key,
   prove: (request) => deliverProof(api, request, options),
+  event: (event) => {
+    try {
+      stats.recordEvent(event);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+    }
+  },
 }).listen(port, "127.0.0.1", () => console.log(`Listening on 127.0.0.1:${port}`));

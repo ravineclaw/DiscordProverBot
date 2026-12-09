@@ -28,6 +28,18 @@ export interface Message {
   message_snapshots?: { message: { content?: string; attachments?: Attachment[] } }[];
 }
 
+/** A webhook event from Discord. Type 0 is a ping with no event. */
+export interface AppEvent {
+  version: number;
+  application_id: string;
+  type: number;
+  event?: {
+    type: string;
+    timestamp: string;
+    data?: { integration_type?: number; user?: User; scopes?: string[] };
+  };
+}
+
 export interface Interaction {
   id: string;
   application_id: string;
@@ -37,6 +49,8 @@ export interface Interaction {
   channel_id?: string;
   user?: User;
   member?: { user: User };
+  /** Where the command was run: 0 server, 1 DM with the bot, 2 other DM or group DM. */
+  context?: number;
   data?: {
     type: number;
     target_id: string;

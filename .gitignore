@@ -6,3 +6,4 @@ dist/
 *.log
 *.proof.json
 pending/
+stats/

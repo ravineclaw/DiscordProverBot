@@ -10,12 +10,14 @@ const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const keyHex = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("hex");
 const NOW = 1_800_000_000;
 const proved: ProveRequest[] = [];
+const events: string[] = [];
 
 const server = createInteractionServer({
   publicKey: publicKeyFromHex(keyHex),
   publicKeyHex: keyHex,
   now: () => NOW * 1000,
   prove: async (request) => void proved.push(request),
+  event: (event) => void events.push(event.type),
 });
 let url = "";
 
@@ -77,4 +79,12 @@ test("refuses repeated and old requests", async () => {
 test("rejects oversized bodies and unknown paths", async () => {
   assert.equal((await post("x".repeat(1024 * 1024 + 1))).status, 413);
   assert.equal((await fetch(url.replace("/api/interactions", "/other"))).status, 404);
+});
+
+test("acknowledges app events with 204 and passes them on", async () => {
+  assert.equal((await post('{"version":1,"application_id":"1","type":0}')).status, 204);
+  const added = '{"version":1,"application_id":"1","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2027-01-15T08:00:00Z","data":{"integration_type":1,"user":{"id":"5","username":"u"}}}}';
+  assert.equal((await post(added)).status, 204);
+  assert.deepEqual(events, ["APPLICATION_AUTHORIZED"]);
+  assert.equal((await post(added, String(NOW - 3600))).status, 401);
 });

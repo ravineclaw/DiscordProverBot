@@ -2,7 +2,7 @@ import type { KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { buildProof } from "./proof.ts";
 import type { ProveRequest } from "./prove.ts";
-import type { Interaction } from "./types.ts";
+import type { AppEvent, Interaction } from "./types.ts";
 import { verifySignature } from "./verify.ts";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -12,6 +12,8 @@ export interface ServerOptions {
   publicKey: KeyObject;
   publicKeyHex: string;
   prove: (request: ProveRequest) => Promise<void>;
+  /** Called for each app event Discord sends, such as the app being added or removed. */
+  event?: (event: NonNullable<AppEvent["event"]>) => void;
   now?: () => number;
 }
 
@@ -44,7 +46,15 @@ export function createInteractionServer(options: ServerOptions): Server {
     const signature = header(req, "x-signature-ed25519");
     if (!verifySignature(options.publicKey, timestamp, signature, body)) return end(res, 401);
 
-    const interaction = JSON.parse(body.toString("utf8")) as Interaction;
+    const parsed = JSON.parse(body.toString("utf8")) as Interaction | AppEvent;
+    // App events (added, removed) come to the same URL. They are type 0 (ping) or carry "event".
+    if (parsed.type === 0 || "event" in parsed) {
+      if (Math.abs(now() / 1000 - Number(timestamp)) > MAX_AGE_SECONDS) return end(res, 401);
+      end(res, 204);
+      if ("event" in parsed && parsed.event) options.event?.(parsed.event);
+      return;
+    }
+    const interaction = parsed as Interaction;
     if (interaction.type === 1) return respond(res, { type: 1 });
 
     const { data } = interaction;

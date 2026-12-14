@@ -161,7 +161,7 @@
   .filecard .result { margin: 12px 0 0 38px; padding-top: 10px; border-top: 1px solid var(--d-line); }
   .filecard .result .tags { margin: 6px 0 0; }
   .filecard .result .vdiff, .filecard .result .vthumb { margin-left: 0; }
-  #files .atts .source { margin-left: 4px; padding-right: 8px; border-right: 1px solid var(--line); }
+  #files .atts .source { padding-right: 10px; border-right: 1px solid var(--line); }
   .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 38px; }
   .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; line-height: 18px; cursor: default;
     background: var(--d-3); color: var(--d-muted); }
@@ -205,11 +205,15 @@
   #theme { margin-left: auto; }
   #files .remove { float: right; margin-left: 8px; }
   #files .atts { margin: 6px 0 2px; }
-  #files .atts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 0; border: 0; }
+  #files .atts li { padding: 8px 0; border: 0; border-top: 1px solid var(--line); }
+  #files .atts li:first-child { border-top: 0; padding-top: 2px; }
+  #files .atts .ahead { display: flex; align-items: center; gap: 8px; }
   #files .atts .ic svg { width: 16px; height: 16px; color: var(--dim); }
-  #files .atts .aname { font-size: 14px; }
+  #files .atts .aname { font-size: 14px; overflow-wrap: anywhere; }
+  /* One line per checked copy, the source in the first column so every line's results start at the same place. */
+  #files .atts .checks { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 6px 10px; margin: 6px 0 0 24px; }
   #files .atts .tags { margin: 0; }
-  #files .atts .also { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex-basis: 100%; padding-left: 24px; }
+  @media (max-width: 520px) { #files .atts .checks { grid-template-columns: 1fr; } }
   footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--line); }
 </style>
 <script>
@@ -517,10 +521,11 @@ function fileRow(entry) {
         const status = tagRow(a, check, botHashes.get(a.id));
         if (!check) status.append(el("span", { className: "dim" }, loadErrors.has(a.id) ? `Not checked: ${loadErrors.get(a.id)}`
           : loading.has(a.id) ? "Loading from Discord" : onRequest.has(a.id) ? "Not checked: large, load it in the message below" : "Not checked"));
-        const li = el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), sourceLabel(check), status);
+        // The name, then one line per checked copy: where it came from, then its results, in columns.
+        const checks = el("div", { className: "checks" }, sourceLabel(check) ?? el("span"), status);
         const other = hiddenUpload(a.id);
-        if (other) li.append(el("div", { className: "also" }, sourceLabel(other), tagRow(a, other, botHashes.get(a.id))));
-        return li;
+        if (other) checks.append(sourceLabel(other), tagRow(a, other, botHashes.get(a.id)));
+        return el("li", {}, el("div", { className: "ahead" }, icon("file"), el("span", { className: "aname" }, a.filename)), checks);
       })));
     }
   }

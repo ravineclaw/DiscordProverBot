@@ -20,8 +20,20 @@ export interface Statement {
   signed_sha256: string;
   /** When the bot downloaded the files, Unix seconds. */
   hashed_at: number;
-  files: { id: string; size: number; sha256: string }[];
+  /**
+   * size is the size Discord signed. bytes, only when different, is the size of the file the link served:
+   * when Discord converted an upload it signs the converted size but the link serves the original.
+   */
+  files: { id: string; size: number; bytes?: number; sha256: string }[];
 }
+
+/** True when Discord converted the upload, so the signed size isn't the size of the file the link serves. */
+export const converted = (a: Attachment) =>
+  Boolean(a.original_content_type && a.content_type) &&
+  a.original_content_type!.split(";")[0]!.trim() !== a.content_type!.split(";")[0]!.trim();
+
+// The most downloaded for one converted file, whose real size isn't signed.
+export const MAX_CONVERTED_BYTES = 50 * 1024 * 1024;
 
 // Together, at most this much is downloaded per proof. Smallest first; the rest are left out.
 export const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
@@ -47,8 +59,12 @@ export function attachmentsOf(message: Message): Attachment[] {
 export const signedSha256 = (timestamp: string, body: Buffer) =>
   createHash("sha256").update(timestamp).update(body).digest("hex");
 
-/** Downloads a file and hashes it. Undefined if it isn't the signed size or can't be fetched. */
-export async function hashAttachment(a: Attachment, fetcher: typeof fetch = fetch): Promise<string | undefined> {
+/**
+ * Downloads a file and hashes it. Undefined if it can't be fetched or isn't the signed size.
+ * A converted file may be any size up to MAX_CONVERTED_BYTES, since its signed size is of the converted copy.
+ */
+export async function hashAttachment(a: Attachment, fetcher: typeof fetch = fetch): Promise<{ sha256: string; bytes: number } | undefined> {
+  const limit = converted(a) ? MAX_CONVERTED_BYTES : a.size;
   let url: URL;
   try {
     url = new URL(a.url);
@@ -63,10 +79,10 @@ export async function hashAttachment(a: Attachment, fetcher: typeof fetch = fetc
     let size = 0;
     for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
       size += chunk.length;
-      if (size > a.size) return undefined;
+      if (size > limit) return undefined;
       hash.update(chunk);
     }
-    return size === a.size ? hash.digest("hex") : undefined;
+    return size === a.size || converted(a) ? { sha256: hash.digest("hex"), bytes: size } : undefined;
   } catch {
     return undefined;
   }
@@ -95,7 +111,11 @@ export async function hashAttachments(
     chosen.push(a);
   }
   const hashes = await Promise.all(chosen.map((a) => hashAttachment(a, fetcher)));
-  const files = chosen.flatMap((a, i) => (hashes[i] ? [{ id: a.id, size: a.size, sha256: hashes[i] }] : []));
+  const files = chosen.flatMap((a, i) => {
+    const h = hashes[i];
+    if (!h) return [];
+    return [h.bytes === a.size ? { id: a.id, size: a.size, sha256: h.sha256 } : { id: a.id, size: a.size, bytes: h.bytes, sha256: h.sha256 }];
+  });
   if (!files.length) return undefined;
 
   const statement: Statement = {

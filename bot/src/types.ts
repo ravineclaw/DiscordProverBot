@@ -12,6 +12,8 @@ export interface Attachment {
   size: number;
   url: string;
   content_type?: string;
+  /** Set when Discord converted the upload, for example a PNG kept as WebP. The link still serves the original. */
+  original_content_type?: string;
   width?: number | null;
   height?: number | null;
 }

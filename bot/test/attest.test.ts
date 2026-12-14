@@ -58,11 +58,23 @@ test("hashes every attachment, forwarded ones too, and signs them with the bot k
 test("leaves out files that are the wrong size, missing or not on Discord's CDN", async () => {
   const fetcher = server({ "1": "right", "2": "longer than signed", "4": "elsewhere" });
   const short = { ...file("2", "x") };
-  assert.equal(await hashAttachment(file("1", "right"), fetcher), sha("right"));
+  assert.deepEqual(await hashAttachment(file("1", "right"), fetcher), { sha256: sha("right"), bytes: 5 });
   assert.equal(await hashAttachment(short, fetcher), undefined);
   assert.equal(await hashAttachment(file("3", "gone"), fetcher), undefined);
   assert.equal(await hashAttachment(file("4", "elsewhere", "example.com"), fetcher), undefined);
   assert.equal(await hashAttachment({ ...file("1", "right"), url: "http://cdn.discordapp.com/attachments/1/1/f" }, fetcher), undefined);
+});
+
+test("a converted image is hashed as the link serves it, with its real size", async () => {
+  // Seen 2026-12-12: Discord signed a PNG as image/webp with the WebP size, but the link served the PNG.
+  const png = { ...file("5", "x"), content_type: "image/webp", original_content_type: "image/png" };
+  const fetcher = server({ "5": "the original png bytes" });
+  assert.deepEqual(await hashAttachment(png, fetcher), { sha256: sha("the original png bytes"), bytes: 22 });
+  const message: Message = { id: "9", channel_id: "3", author: { id: "7", username: "a" }, timestamp: "2026-12-01T10:00:00+00:00", attachments: [png] };
+  const result = await hashAttachments(message, "1", Buffer.from("{}"), privateKey, { fetcher });
+  assert.deepEqual(decode(result!.statement_b64).files, [{ id: "5", size: 1, bytes: 22, sha256: sha("the original png bytes") }]);
+  // Not converted: the signed size must match.
+  assert.equal(await hashAttachment({ ...png, original_content_type: "image/webp" }, fetcher), undefined);
 });
 
 test("nothing to sign when no attachment could be hashed", async () => {

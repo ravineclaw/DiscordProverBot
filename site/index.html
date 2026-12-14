@@ -312,21 +312,52 @@ async function addFiles(list) {
       entries.push(parseProof(proofs.length > 1 ? `${file.name} #${i + 1}` : file.name, proof));
     });
   }
+  joinParts();
   render();
   for (const appId of new Set(entries.filter((e) => e.status === "waiting").map((e) => e.appId))) loadKey(appId);
   matchLoose();
 }
 
+// The bot sends a file too big for one upload as name.part01of52 and so on. Once every part is
+// dropped they become one file again, in order. Nothing is trusted from the names: the joined
+// file still has to match the bot's signed hash like any other.
+const PART = /^(.+)\.part(\d+)of(\d+)$/;
+// The type a browser gives a dropped file by its extension; a joined file has no other way to get one.
+const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif",
+  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", mp3: "audio/mpeg", ogg: "audio/ogg",
+  wav: "audio/wav", pdf: "application/pdf", zip: "application/zip", txt: "text/plain", json: "application/json" };
+const typeByName = (name) => TYPES[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()] ?? "";
+function joinParts() {
+  const groups = new Map();
+  for (const item of loose) {
+    const m = PART.exec(item.file.name);
+    if (!m || item.state === "matched") continue;
+    const [, base, index, count] = m;
+    const key = `${base}\n${Number(count)}`;
+    if (!groups.has(key)) groups.set(key, { base, count: Number(count), parts: new Map() });
+    groups.get(key).parts.set(Number(index), item);
+    item.state = "part";
+  }
+  for (const { base, count, parts } of groups.values()) {
+    for (const item of parts.values()) item.have = `${parts.size} of ${count}`;
+    if (parts.size !== count || ![...parts.keys()].every((i) => i >= 1 && i <= count)) continue;
+    const ordered = [...parts.keys()].sort((x, y) => x - y).map((i) => parts.get(i));
+    for (const item of ordered) loose.splice(loose.indexOf(item), 1);
+    loose.push({ file: new File(ordered.map((i) => i.file), base, { type: typeByName(base) }), state: "waiting", joined: count });
+  }
+}
+
 // Finds the attachment each dropped file belongs to: the same bytes as a bot hash, or, with no hash,
 // the same signed details. A name alone says nothing, so a file that matches nothing stays unmatched.
 async function matchLoose() {
+  joinParts();
   refreshHashes();
   const attachments = new Map();
   for (const e of entries) if (e.status === "verified") for (const a of allAttachments(e.message)) attachments.set(a.id, a);
   if (!attachments.size) return;
   const all = [...attachments.values()];
   let changed = false;
-  for (const item of loose.filter((i) => i.state !== "matched")) {
+  for (const item of loose.filter((i) => i.state !== "matched" && i.state !== "part")) {
     item.sha ??= await sha256Hex(await item.file.arrayBuffer());
     let match = all.find((c) => botHashes.get(c.id)?.sha256 === item.sha);
     for (const c of all) {
@@ -497,8 +528,9 @@ function looseRow(item) {
   return el("li", {},
     el("button", { className: "remove", type: "button", ariaLabel: `Remove ${item.file.name}`,
       onclick: () => { loose.splice(loose.indexOf(item), 1); render(); } }, "Remove"),
-    el("strong", { className: item.state === "none" ? "bad" : "dim" }, item.state === "none" ? "Doesn't match any attachment" : "Waiting for a proof"),
-    " ", item.file.name);
+    el("strong", { className: item.state === "none" ? "bad" : "dim" },
+      item.state === "none" ? "Doesn't match any attachment" : item.state === "part" ? `Part, have ${item.have}` : "Waiting for a proof"),
+    " ", item.file.name, item.joined ? ` (joined from ${item.joined} parts)` : "");
 }
 
 /* ---------- conversation ---------- */

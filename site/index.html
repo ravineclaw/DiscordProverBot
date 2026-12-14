@@ -64,7 +64,7 @@
   .channel .avatar { position: static; width: 24px; height: 24px; font-size: 12px; flex: none; }
   .channel .title { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 20px; }
   .channel .title.person { cursor: pointer; }
-  .channel .provers { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
+  .channel .provers { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
   .channel .provers .member { color: var(--d-head); cursor: pointer; }
   .channel .provers .member:hover { text-decoration: underline; }
   .channel .topic { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; font-weight: 500; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
@@ -166,7 +166,8 @@
   .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; line-height: 18px; cursor: default;
     background: var(--d-3); color: var(--d-muted); }
   button.tag { border: 0; font-family: inherit; cursor: pointer; color: var(--d-head); }
-  button.tag:hover { background: var(--d-line); }
+  button.tag:hover, a.tag:hover { background: var(--d-line); }
+  a.tag { color: var(--d-head); text-decoration: none; cursor: pointer; }
   .tag .ic svg { width: 14px; height: 14px; stroke-width: 2.5; }
   .tag.ok { background: light-dark(rgb(26 127 69 / .12), rgb(35 165 90 / .16)); color: var(--d-ok); }
   .tag.bad { background: light-dark(rgb(210 45 57 / .1), rgb(242 63 66 / .16)); color: var(--d-bad); }
@@ -309,7 +310,13 @@ async function addFiles(list) {
       const json = JSON.parse(await file.text());
       proofs = Array.isArray(json?.proofs) ? json.proofs : [json];
     } catch {
-      entries.push({ file: file.name, status: "failed", reason: "Not a JSON file" });
+      proofs = null;
+    }
+    // A JSON file that isn't shaped like a proof or a bundle is an attachment to check, like any other file.
+    const looksLikeProof = (p) => typeof p?.signature === "string" && typeof p?.body_b64 === "string";
+    if (!proofs || !proofs.some(looksLikeProof)) {
+      if (/\.proof\.json$/i.test(file.name)) entries.push({ file: file.name, status: "failed", reason: proofs ? "Not a proof file" : "Not a JSON file" });
+      else loose.push({ file, state: "waiting" });
       continue;
     }
     proofs.forEach((proof, i) => {
@@ -1128,19 +1135,26 @@ function conversation(records) {
 
 // Who ran the command for the messages in a channel. In a DM that is the other person in it.
 function provers(records) {
-  const people = new Map();
+  const people = new Map(); // user ID -> { user, times }, the times Discord signed for each proof they made
   for (const r of records) for (const v of r.history) for (const p of v.proofs) {
     const u = p.interaction.member?.user ?? p.interaction.user;
-    if (isId(u?.id) && !people.has(u.id)) people.set(u.id, u);
+    if (!isId(u?.id)) continue;
+    if (!people.has(u.id)) people.set(u.id, { user: u, times: [] });
+    people.get(u.id).times.push(Number(p.proof.timestamp) * 1000);
   }
   const list = [...people.values()];
   if (!list.length) return null;
   const parts = ["Proved by "];
-  list.forEach((u, i) => {
+  list.forEach(({ user }, i) => {
     if (i) parts.push(i === list.length - 1 ? " and " : ", ");
-    parts.push(asUser(el("span", { className: "member" }, `@${u.username}`), u));
+    parts.push(asUser(el("span", { className: "member" }, `@${user.username}`), user));
   });
-  return tipped(el("span", { className: "provers" }, ...parts), list.map((u) => `${u.username} (${u.id})`).join("\n"));
+  // The day, or the first and last day when the proofs were made on different days.
+  const times = list.flatMap((p) => p.times).sort((x, y) => x - y);
+  const first = day(times[0]), last = day(times.at(-1));
+  parts.push(first === last ? ` on ${first}` : ` between ${first} and ${last}`);
+  const tip = list.map(({ user, times }) => `${user.username} (${user.id})\n${times.sort((x, y) => x - y).map((t) => `  ${fullStamp(t)}`).join("\n")}`).join("\n");
+  return tipped(el("span", { className: "provers" }, ...parts), tip);
 }
 
 // A channel header as Discord draws it: the other person in a DM, otherwise the channel name. IDs are in its right click menu.
@@ -1316,9 +1330,42 @@ async function loadLink(a, entry, fail) {
       return render();
     } catch {
       reason = "Couldn't reach Discord";
+      // Discord serves files it treats as downloads (zip, pdf, exe and more) without the header that lets a
+      // page read them. A no-cors request still goes through when that is the cause, and not when the network is.
+      if (await fetch(url, { mode: "no-cors", referrerPolicy: "no-referrer", credentials: "omit" }).then(() => true, () => false)) {
+        return blocked(a, url, fail);
+      }
     }
   }
   fail(reason);
+}
+
+// Files a page can't read from Discord: media.discordapp.net may serve the same bytes, but it re-encodes some
+// types, so its copy counts only if it matches the bot's hash exactly. Otherwise the person downloads it
+// from Discord themselves and drops it here, so the bytes still never pass through anyone else.
+const toDownload = new Map(); // attachment ID -> Discord link to save the file from
+async function blocked(a, url, fail) {
+  const hash = botHashes.get(a.id);
+  if (hash && /^(image|video|audio)\//.test(served(a))) {
+    try {
+      const media = new URL(url.href);
+      media.hostname = "media.discordapp.net";
+      const response = await fetch(media, { referrerPolicy: "no-referrer", credentials: "omit" });
+      if (response.ok) {
+        const blob = await response.blob();
+        const check = await compare(a, new File([blob], a.filename, { type: blob.type }), true);
+        if (check.exact) {
+          loadErrors.delete(a.id);
+          linked.set(a.id, { ...check, renewed: url.href !== a.url });
+          return render();
+        }
+      }
+    } catch {
+      // Falls through to the download link.
+    }
+  }
+  toDownload.set(a.id, url.href);
+  fail("Discord doesn't let web pages read this kind of file");
 }
 
 function bytesText(n) {
@@ -1419,11 +1466,11 @@ function tagRow(a, check, hash) {
     if (hash) row.append(tag("", "shield", "Hash signed by the bot", `SHA-256\n${hash.sha256}`));
     return row;
   }
-  const signed = [expectedSize(a) !== null && "size", served(a) && "type", a.width && a.height && "dimensions"].filter(Boolean);
+  const signed = [expectedSize(a) !== null && "size", a.width && a.height && "dimensions"].filter(Boolean);
   const list = signed.length > 1 ? `${signed.slice(0, -1).join(", ")} and ${signed.at(-1)}` : signed[0];
   row.append(check.differences.length
     ? tag("bad", "cross", "Differs from Discord's signed details", check.differences.join("\n"))
-    : tag("ok", "check", "Matches Discord's signed details", `Same ${list} as Discord signed`));
+    : tag("ok", "check", "Matches Discord's signed details", list ? `Same ${list} as Discord signed` : "Discord signed nothing about this file that can be compared"));
   if (!hash) row.append(tag("", "minus", "No hash from the bot", "The bytes can't be checked without it"));
   else if (check.exact) row.append(tag("ok", "check", "Matches the bot's signed hash", `Same bytes the bot downloaded ${when(hash.at * 1000)}\n${hash.sha256}`));
   else row.append(tag("bad", "cross", "Differs from the bot's signed hash", "Not the bytes the bot downloaded"));
@@ -1433,7 +1480,12 @@ function tagRow(a, check, hash) {
 function tags(a, check, hash) {
   const row = tagRow(a, check, hash);
   if (!check) {
-    if (loadErrors.has(a.id)) row.append(tipped(el("span", { className: "tag" }, icon("alert"), "Couldn't load from Discord"), `${loadErrors.get(a.id)}
+    if (toDownload.has(a.id)) {
+      // A plain link: Discord serves the file as a download, so it saves instead of opening.
+      row.append(tipped(el("a", { className: "tag link", href: toDownload.get(a.id), rel: "noreferrer", onclick: (e) => e.stopPropagation() },
+        icon("download"), "Download from Discord, then drop it here"), `${loadErrors.get(a.id)}, so it has to be checked by hand.
+The file comes straight from Discord`));
+    } else if (loadErrors.has(a.id)) row.append(tipped(el("span", { className: "tag" }, icon("alert"), "Couldn't load from Discord"), `${loadErrors.get(a.id)}
 Drop the file here to check it`));
     else if (loading.has(a.id)) row.append(el("span", { className: "tag" }, icon("link"), "Loading from Discord"));
     else if (onRequest.has(a.id)) {
@@ -1484,8 +1536,8 @@ async function compare(a, file, fromDiscord = false) {
   const hash = botHashes.get(a.id);
   const size = expectedSize(a);
   if (size !== null) differ("Size", bytesText(size), bytesText(file.size));
-  const type = served(a);
-  if (type) differ("Type", type, file.type || "unknown");
+  // The type isn't compared: a file is only its bytes, and a browser's type is a guess from the name
+  // that differs between systems (a .zip is application/x-zip-compressed on Windows). It only picks how the file is shown.
   const actual = video ? (video.videoWidth ? `${video.videoWidth}×${video.videoHeight}` : "no picture")
     : image ? `${image.naturalWidth}×${image.naturalHeight}` : isVideo ? "not a playable video" : "not an image";
   if (a.width && a.height) differ("Dimensions", `${a.width}×${a.height}`, actual);
@@ -1587,7 +1639,7 @@ addEventListener("drop", (e) => {
   $("drop").classList.remove("over");
   addFiles([...e.dataTransfer.files]);
 });
-$("clear").onclick = () => { entries.length = 0; loose.length = 0; uploads.clear(); linked.clear(); fetched.clear(); loadErrors.clear(); onRequest.clear(); keys.clear(); render(); };
+$("clear").onclick = () => { entries.length = 0; loose.length = 0; uploads.clear(); linked.clear(); fetched.clear(); loadErrors.clear(); onRequest.clear(); toDownload.clear(); keys.clear(); render(); };
 $("bundle").onclick = () => {
   const proofs = entries.filter((e) => e.status === "verified").map((e) => e.proof);
   save(new Blob([JSON.stringify({ v: 1, proofs }, null, 2)], { type: "application/json" }), "bundle.proof.json");

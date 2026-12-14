@@ -165,6 +165,8 @@
   .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 38px; }
   .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 4px; font-size: 12px; font-weight: 600; line-height: 18px; cursor: default;
     background: var(--d-3); color: var(--d-muted); }
+  button.tag { border: 0; font-family: inherit; cursor: pointer; color: var(--d-head); }
+  button.tag:hover { background: var(--d-line); }
   .tag .ic svg { width: 14px; height: 14px; stroke-width: 2.5; }
   .tag.ok { background: light-dark(rgb(26 127 69 / .12), rgb(35 165 90 / .16)); color: var(--d-ok); }
   .tag.bad { background: light-dark(rgb(210 45 57 / .1), rgb(242 63 66 / .16)); color: var(--d-bad); }
@@ -513,7 +515,8 @@ function fileRow(entry) {
       row.append(el("ul", { className: "atts" }, ...attachments.map((a) => {
         const check = shownCheck(a.id);
         const status = tagRow(a, check, botHashes.get(a.id));
-        if (!check) status.append(el("span", { className: "dim" }, loadErrors.has(a.id) ? `Not checked: ${loadErrors.get(a.id)}` : fetched.has(a.id) ? "Loading from Discord" : "Not checked"));
+        if (!check) status.append(el("span", { className: "dim" }, loadErrors.has(a.id) ? `Not checked: ${loadErrors.get(a.id)}`
+          : loading.has(a.id) ? "Loading from Discord" : onRequest.has(a.id) ? "Not checked: large, load it in the message below" : "Not checked"));
         const li = el("li", {}, icon("file"), el("span", { className: "aname" }, a.filename), sourceLabel(check), status);
         const other = hiddenUpload(a.id);
         if (other) li.append(el("div", { className: "also" }, sourceLabel(other), tagRow(a, other, botHashes.get(a.id))));
@@ -1221,15 +1224,23 @@ const displayed = (id, c) => c === shownCheck(id) && (c.exact || c.fromDiscord);
 const hiddenUpload = (id) => { const mine = uploads.get(id); return mine && mine !== shownCheck(id) ? mine : undefined; };
 const botHashes = new Map(); // attachment ID -> { sha256, at } from a verified proof
 const fetched = new Set();   // attachment IDs already tried from their link
-const AUTO_LOAD_BYTES = 25 * 1024 * 1024;
+// Larger files wait for a click, so opening a proof never downloads a gigabyte unasked.
+const AUTO_LOAD_BYTES = 100 * 1024 * 1024;
 
 // Downloads each attachment from the Discord link in the signed data and checks it like a chosen file.
 // The link stops working once it expires (about a day) or the message is deleted; then the preview stays.
 const loadErrors = new Map(); // attachment ID -> why it couldn't be loaded from its link
+const onRequest = new Map(); // attachment ID -> proof entry, for files too big to load without a click
 let loadQueue = Promise.resolve();
-function loadFromDiscord(a, entry) {
-  if (fetched.has(a.id)) return;
+function loadFromDiscord(a, entry, asked = false) {
+  if (fetched.has(a.id) && !asked) return;
   fetched.add(a.id);
+  // The size the link serves, when the bot signed it; a converted file's signed size is of another copy.
+  if (!asked && !((botHashes.get(a.id)?.bytes ?? a.size) <= AUTO_LOAD_BYTES)) {
+    onRequest.set(a.id, entry);
+    return;
+  }
+  onRequest.delete(a.id);
   // One at a time, so Discord doesn't refuse a burst of downloads.
   loadQueue = loadQueue.then(() => loadOne(a, entry));
 }
@@ -1258,7 +1269,17 @@ function renewedLink(a, entry, old) {
 
 async function loadOne(a, entry) {
   const fail = (reason) => { loadErrors.set(a.id, reason); render(); };
-  if (!(a.size <= AUTO_LOAD_BYTES)) return fail("Too big to load automatically");
+  loading.add(a.id);
+  render();
+  try {
+    await loadLink(a, entry, fail);
+  } finally {
+    loading.delete(a.id);
+  }
+}
+const loading = new Set(); // attachment IDs being downloaded from Discord
+
+async function loadLink(a, entry, fail) {
   let url;
   try { url = new URL(a.url); } catch { return fail("No link in the proof"); }
   if (url.protocol !== "https:" || !["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)) return fail("Link isn't on Discord");
@@ -1337,6 +1358,11 @@ function attachment(a) {
     const shown = el("img", { className: "media", alt: a.filename, src: check.image.src, onclick: (e) => { e.stopPropagation(); viewImage(check.image.src, a.filename, check.file); } });
     main = a.width && a.height ? fitted(shown, a.width, a.height) : shown;
   }
+  if (check?.video && displayed(a.id, check)) {
+    // Kept on the check, so a redraw of the page doesn't restart the video.
+    check.player ??= el("video", { className: "media", controls: true, preload: "metadata", src: check.video.src, onclick: (e) => e.stopPropagation() });
+    main = a.width && a.height ? fitted(check.player, a.width, a.height) : check.player;
+  }
 
   const card = el("div", { className: "filecard" },
     el("div", { className: "top" }, icon("file"),
@@ -1402,6 +1428,12 @@ function tags(a, check, hash) {
   if (!check) {
     if (loadErrors.has(a.id)) row.append(tipped(el("span", { className: "tag" }, icon("alert"), "Couldn't load from Discord"), `${loadErrors.get(a.id)}
 Drop the file here to check it`));
+    else if (loading.has(a.id)) row.append(el("span", { className: "tag" }, icon("link"), "Loading from Discord"));
+    else if (onRequest.has(a.id)) {
+      const entry = onRequest.get(a.id);
+      row.append(tipped(el("button", { className: "tag", type: "button", onclick: (e) => { e.stopPropagation(); loadFromDiscord(a, entry, true); } },
+        icon("download"), `Load from Discord, ${bytesText(botHashes.get(a.id)?.bytes ?? a.size)}`), "Downloads it from the link in the proof and checks it"));
+    }
     return row.children.length ? row : null;
   }
   return result(a, check, hash, row);
@@ -1424,7 +1456,17 @@ const expectedSize = (a) => botHashes.get(a.id)?.bytes ?? (converted(a) ? null :
 
 // Checks a file the user chose against the signed details and the bot's hash.
 async function compare(a, file, fromDiscord = false) {
-  const image = await new Promise((resolve) => {
+  // Videos are read for their size from the file's own metadata, like Discord does; anything else is tried as an image.
+  const isVideo = /^video\//.test(served(a)) || /^video\//.test(file.type);
+  const video = isVideo ? await new Promise((resolve) => {
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.muted = true;
+    v.onloadedmetadata = () => resolve(v);
+    v.onerror = () => resolve(null);
+    v.src = URL.createObjectURL(file);
+  }) : null;
+  const image = isVideo ? null : await new Promise((resolve) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
@@ -1437,10 +1479,12 @@ async function compare(a, file, fromDiscord = false) {
   if (size !== null) differ("Size", bytesText(size), bytesText(file.size));
   const type = served(a);
   if (type) differ("Type", type, file.type || "unknown");
-  if (a.width && a.height) differ("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image");
+  const actual = video ? (video.videoWidth ? `${video.videoWidth}×${video.videoHeight}` : "no picture")
+    : image ? `${image.naturalWidth}×${image.naturalHeight}` : isVideo ? "not a playable video" : "not an image";
+  if (a.width && a.height) differ("Dimensions", `${a.width}×${a.height}`, actual);
   if (size !== null && size !== file.size && !differences.length) differences.push(`Size: signed ${size} bytes, yours ${file.size} bytes`);
   const exact = Boolean(hash) && (await sha256Hex(await file.arrayBuffer())) === hash.sha256;
-  return { image, exact, differences, fromDiscord, file };
+  return { image, video, exact, differences, fromDiscord, file };
 }
 
 // ThumbHash decoder, after https://github.com/evanw/thumbhash (MIT, Evan Wallace).
@@ -1516,6 +1560,9 @@ function thumbHashToRGBA(hash) {
 /* ---------- page ---------- */
 
 function render() {
+  // Decided before anything is drawn, so the file list and the messages say the same about each download.
+  refreshHashes();
+  for (const e of entries) if (e.status === "verified") for (const a of allAttachments(e.message)) loadFromDiscord(a, e);
   const apps = [...new Set(entries.map((e) => e.appId).filter((id) => keys.has(id)))];
   $("keys").replaceChildren(...apps.map(keyBox));
   $("files").replaceChildren(...entries.map(fileRow), ...loose.map(looseRow));
@@ -1533,7 +1580,7 @@ addEventListener("drop", (e) => {
   $("drop").classList.remove("over");
   addFiles([...e.dataTransfer.files]);
 });
-$("clear").onclick = () => { entries.length = 0; loose.length = 0; uploads.clear(); linked.clear(); fetched.clear(); loadErrors.clear(); keys.clear(); render(); };
+$("clear").onclick = () => { entries.length = 0; loose.length = 0; uploads.clear(); linked.clear(); fetched.clear(); loadErrors.clear(); onRequest.clear(); keys.clear(); render(); };
 $("bundle").onclick = () => {
   const proofs = entries.filter((e) => e.status === "verified").map((e) => e.proof);
   save(new Blob([JSON.stringify({ v: 1, proofs }, null, 2)], { type: "application/json" }), "bundle.proof.json");

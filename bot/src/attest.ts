@@ -37,19 +37,21 @@ export const converted = (a: Attachment) =>
 // The most downloaded for one converted file, whose real size isn't signed: Discord's largest upload.
 export const MAX_CONVERTED_BYTES = 1024 * 1024 * 1024;
 
-/** The most a file can add to the download, which is what it costs in MAX_TOTAL_BYTES. */
+/** The most one file's download may be. */
 const maxBytes = (a: Attachment) => (converted(a) ? MAX_CONVERTED_BYTES : a.size);
 
 // Discord's largest upload, for Nitro, as of 2026-12. Larger files are left out.
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
-// Together, at most this much is downloaded per proof: ten files at the Nitro limit. Smallest first; the rest are left out.
+// Together, at most this much is downloaded per proof: ten files at the Nitro limit. Files that go past it are left out.
 export const MAX_TOTAL_BYTES = 10 * MAX_FILE_BYTES;
 // At most this much is being downloaded or kept on disk for all proofs together.
 export const MAX_HELD_BYTES = 16 * MAX_FILE_BYTES;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
+// Room is taken by the bytes actually received, chunk by chunk, never by a file's largest possible size,
+// so small files can't hold room they never use.
 let held = 0;
-/** Reserves room for a download, or false if all proofs together would hold too much. */
+/** Takes room for bytes just received, or false if all proofs together would hold too much. */
 function reserve(bytes: number): boolean {
   if (held + bytes > MAX_HELD_BYTES) return false;
   held += bytes;
@@ -88,6 +90,8 @@ export async function hashAttachment(
   a: Attachment,
   fetcher: typeof fetch = fetch,
   keepPath?: string,
+  /** Asked before each chunk is used. False stops the download and the file is left out. */
+  take: (bytes: number) => boolean = () => true,
 ): Promise<{ sha256: string; bytes: number } | undefined> {
   const limit = maxBytes(a);
   let url: URL;
@@ -106,7 +110,7 @@ export async function hashAttachment(
     let size = 0;
     for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
       size += chunk.length;
-      if (size > limit) return undefined;
+      if (size > limit || !take(chunk.length)) return undefined;
       hash.update(chunk);
       await out?.write(chunk);
     }
@@ -151,23 +155,27 @@ export async function hashAttachments(
 ): Promise<AttachmentHashes | undefined> {
   const seen = new Set<string>();
   const chosen: Attachment[] = [];
-  let total = 0;
-  for (const a of [...attachmentsOf(message)].sort((x, y) => maxBytes(x) - maxBytes(y))) {
-    if (seen.has(a.id) || !Number.isSafeInteger(a.size) || a.size < 0 || maxBytes(a) > MAX_FILE_BYTES) continue;
-    if (total + maxBytes(a) > MAX_TOTAL_BYTES) break;
-    if (!/^[0-9]+$/.test(a.id) || !reserve(maxBytes(a))) continue;
+  for (const a of attachmentsOf(message)) {
+    if (seen.has(a.id) || !/^[0-9]+$/.test(a.id) || !Number.isSafeInteger(a.size) || a.size < 0 || a.size > MAX_FILE_BYTES) continue;
     seen.add(a.id);
-    total += maxBytes(a);
     chosen.push(a);
   }
-  const hashes = await Promise.all(chosen.map((a) => hashAttachment(a, fetcher, keep && join(keep.dir, a.id))));
+  // Each file takes room only as its bytes arrive, from this proof's total and from what all proofs hold.
+  let proofTotal = 0;
+  const taken = chosen.map(() => 0);
+  const takeFor = (i: number) => (bytes: number) => {
+    if (proofTotal + bytes > MAX_TOTAL_BYTES || !reserve(bytes)) return false;
+    proofTotal += bytes;
+    taken[i]! += bytes;
+    return true;
+  };
+  const hashes = await Promise.all(chosen.map((a, i) => hashAttachment(a, fetcher, keep && join(keep.dir, a.id), takeFor(i))));
   chosen.forEach((a, i) => {
     const h = hashes[i];
-    // A copy keeps room for its real size until it is deleted; the rest of the reservation goes back now.
-    if (!keep || !h) return release(maxBytes(a));
-    release(maxBytes(a) - h.bytes);
+    // A copy keeps its room until it is deleted; everything else gives it back now.
+    if (!keep || !h) return release(taken[i]!);
     let done = false;
-    keep.copy(a, { path: join(keep.dir, a.id), bytes: h.bytes, release: () => void (done || ((done = true), release(h.bytes))) });
+    keep.copy(a, { path: join(keep.dir, a.id), bytes: h.bytes, release: () => void (done || ((done = true), release(taken[i]!))) });
   });
   const files = chosen.flatMap((a, i) => {
     const h = hashes[i];

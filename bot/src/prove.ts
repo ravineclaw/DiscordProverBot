@@ -201,7 +201,7 @@ export function partsOf(c: Copy): { name: string; start: number; end: number }[]
  * Sends the copies that didn't fit on the proof message, in messages that don't notify, ten files each.
  * Whole files share messages; each split file gets messages of its own. Returns the IDs fully sent.
  */
-async function sendAfter(api: DiscordApi, channel: string, copies: Copy[], pause: (ms: number) => Promise<void>): Promise<string[]> {
+async function sendAfter(api: DiscordApi, channel: string, copies: Copy[], pause: (ms: number) => Promise<void>, replyTo?: string): Promise<string[]> {
   const groups: { label: string; pieces: Piece[] }[] = [];
   const whole = copies.filter((c) => c.bytes <= PART_BYTES);
   if (whole.length) {
@@ -219,7 +219,7 @@ async function sendAfter(api: DiscordApi, channel: string, copies: Copy[], pause
       try {
         const files = await Promise.all(batch.map((p) => p.file()));
         const content = count > 1 ? `${label}, ${b + 1}/${count}` : label;
-        await retried(() => api.send(channel, { content: content.slice(0, 2000), silent: true }, undefined, files), pause);
+        await retried(() => api.send(channel, { content: content.slice(0, 2000), silent: true, replyTo }, undefined, files), pause);
       } catch (error) {
         logError(error);
         for (const p of batch) failed.add(p.id);
@@ -312,7 +312,7 @@ async function post(
       delivered = true;
       copied = sent.copied;
       if (!instant) posted.push({ channel, id: sent.id });
-      else if (after.length) await sendAfter(api, channel, after, pause);
+      else if (after.length) await sendAfter(api, channel, after, pause, sent.id);
     });
   } catch (error) {
     logError(error);
@@ -410,19 +410,20 @@ export async function finishProof(api: DiscordApi, pending: PendingProof, option
       if (lostCopies) {
         // An edit without files keeps the message's attachments, so the copies stay; the proof file comes on its own.
         await api.edit(channel, id, final).catch(logError);
-        if (file) await retried(() => api.send(channel, { content: "Proof file for the message above" }, file), pause).catch(logError);
+        if (file) await retried(() => api.send(channel, { content: "Proof file for this message", replyTo: id }, file), pause).catch(logError);
         return;
       }
       // Edits don't notify, so the finished proof is sent as a new message and the waiting one
       // deleted: one notification, one message left. If sending fails, the waiting one is edited.
+      let proofId = id;
       try {
-        await sendProof(api, channel, build, state, file, pending.copies ?? [], below, pause);
+        proofId = (await sendProof(api, channel, build, state, file, pending.copies ?? [], below, pause)).id;
         await api.delete(channel, id).catch(logError);
       } catch (error) {
         logError(error);
         await api.edit(channel, id, build(state, [], below), file).catch(logError);
       }
-      if (afterCopies.length) await sendAfter(api, channel, afterCopies, pause);
+      if (afterCopies.length) await sendAfter(api, channel, afterCopies, pause, proofId);
     });
   }
   try {

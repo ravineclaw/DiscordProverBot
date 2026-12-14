@@ -18,6 +18,8 @@ export interface OutgoingMessage {
   v2?: boolean;
   /** Sent without a notification. */
   silent?: boolean;
+  /** Sent as a reply to this message in the same channel, so it shows which message it belongs to. */
+  replyTo?: string;
 }
 
 // Message flag that sends without a push or desktop notification.
@@ -84,12 +86,14 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 function messageInit(method: string, message: OutgoingMessage, file?: ProofFile, images: ProofFile[] = []): RequestInit {
-  const { v2, silent, ...rest } = message;
+  const { v2, silent, replyTo, ...rest } = message;
   const flags = (v2 ? COMPONENTS_V2 : message.embeds?.length ? 0 : SUPPRESS_EMBEDS) | (silent ? SUPPRESS_NOTIFICATIONS : 0);
   const files = [...images.map((f) => ({ f, type: "application/octet-stream" })), ...(file ? [{ f: file, type: "application/json" }] : [])];
   const payload = {
     ...rest,
     flags,
+    // If the message it replies to is gone, it is sent as a plain message instead of failing.
+    ...(replyTo ? { message_reference: { message_id: replyTo, fail_if_not_exists: false } } : {}),
     allowed_mentions: { parse: [] },
     ...(files.length ? { attachments: files.map(({ f }, id) => ({ id, filename: f.name })) } : {}),
   };

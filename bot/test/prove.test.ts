@@ -349,6 +349,8 @@ test("a file too big for one upload comes after the proof in parts, in messages 
   assert.match(field(sends[0]!.message!, "Attachments")!, /film\.mp4 \(45\.0 MB, sent below\)/);
   assert.deepEqual(sends[1]!.images, ["44-film.mp4.part1of3", "44-film.mp4.part2of3", "44-film.mp4.part3of3"]);
   assert.match(sends[1]!.message!.content!, /^44-film\.mp4 in 3 parts/);
+  // The parts reply to the proof message, which was the first one sent.
+  assert.equal(sends[1]!.message!.replyTo, "m0");
   assert.deepEqual(partsOf({ id: "44", name: "x", path: "", bytes: big.size, release: () => {} }).map((p) => p.end - p.start),
     [PART_BYTES, PART_BYTES, big.size - 2 * PART_BYTES]);
   assert.deepEqual(readdirSync(copiesDir), []);

@@ -64,8 +64,9 @@
   .channel .avatar { position: static; width: 24px; height: 24px; font-size: 12px; flex: none; }
   .channel .title { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 20px; }
   .channel .title.person { cursor: pointer; }
-  .channel .topic .member { color: var(--d-head); cursor: pointer; }
-  .channel .topic .member:hover { text-decoration: underline; }
+  .channel .provers { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
+  .channel .provers .member { color: var(--d-head); cursor: pointer; }
+  .channel .provers .member:hover { text-decoration: underline; }
   .channel .topic { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; font-weight: 500; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
   .msg { position: relative; padding: 2px 48px 2px 72px; min-height: 22px; outline: none; border-radius: 0 4px 4px 0; }
   .msg.first { margin-top: 17px; }
@@ -1083,21 +1084,21 @@ function conversation(records) {
   return nodes;
 }
 
-// Who was in a DM: the recipients Discord signed, plus whoever ran the command there, since they had to be in it.
-function dmMembers(info, records) {
-  const members = new Map();
-  const add = (u) => { if (isId(u?.id) && !members.has(u.id)) members.set(u.id, u); };
-  for (const r of records) for (const v of r.history) for (const p of v.proofs) add(p.interaction.member?.user ?? p.interaction.user);
-  for (const u of Array.isArray(info?.recipients) ? info.recipients : []) add(u);
-  const people = [...members.values()];
-  const parts = [info?.type === 3 ? "Group DM with " : people.length === 2 ? "DM between " : "DM with "];
-  people.forEach((u, i) => {
-    if (i) parts.push(i === people.length - 1 ? " and " : ", ");
+// Who ran the command for the messages in a channel. In a DM that is the other person in it.
+function provers(records) {
+  const people = new Map();
+  for (const r of records) for (const v of r.history) for (const p of v.proofs) {
+    const u = p.interaction.member?.user ?? p.interaction.user;
+    if (isId(u?.id) && !people.has(u.id)) people.set(u.id, u);
+  }
+  const list = [...people.values()];
+  if (!list.length) return null;
+  const parts = ["Proved by "];
+  list.forEach((u, i) => {
+    if (i) parts.push(i === list.length - 1 ? " and " : ", ");
     parts.push(asUser(el("span", { className: "member" }, `@${u.username}`), u));
   });
-  const tip = ["Signed by Discord: the channel's recipients and who ran the command there",
-    ...people.map((u) => `${u.username} (${u.id})`)].join("\n");
-  return tipped(el("span", { className: "topic" }, ...parts), tip);
+  return tipped(el("span", { className: "provers" }, ...parts), list.map((u) => `${u.username} (${u.id})`).join("\n"));
 }
 
 // A channel header as Discord draws it: the other person in a DM, otherwise the channel name. IDs are in its right click menu.
@@ -1112,9 +1113,8 @@ function channelHeader({ guildId, channelId, threadId, parent, name, info }, rec
   const titleNode = el("span", { className: "title" }, title);
   const lead = person ? avatar(person) : icon(threadId ? "thread" : guildId ? "hash" : "at");
   if (person) { asUser(lead, person); asUser(titleNode, person); titleNode.classList.add("person"); }
-  const gap = "There may be unproven messages between these";
-  const topic = guildId ? tipped(el("span", { className: "topic" }, gap), gap) : dmMembers(info, records);
-  const node = el("div", { className: "channel" }, lead, titleNode, topic);
+  const topic = "There may be unproven messages between these";
+  const node = el("div", { className: "channel" }, lead, titleNode, provers(records) ?? "", tipped(el("span", { className: "topic" }, topic), topic));
   node.oncontextmenu = (e) => {
     e.preventDefault();
     const [x, y] = menuPoint(e, node);

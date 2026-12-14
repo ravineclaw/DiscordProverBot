@@ -1,3 +1,6 @@
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attestationKey, hashAttachments } from "./attest.ts";
 import { required } from "./config.ts";
@@ -25,15 +28,20 @@ const attestation = process.env.ATTESTATION_KEY ? attestationKey(process.env.ATT
 if (attestation) console.log(`Signing attachment hashes with key ${attestation.publicKeyHex}`);
 else console.log("ATTESTATION_KEY is not set, attachment hashes are not signed");
 
+// Copies of attachments live here only while their proof is sent. Any left by a stop are stale.
+const copiesDir = process.env.COPIES_DIR || join(tmpdir(), "proverbot-copies");
+rmSync(copiesDir, { recursive: true, force: true });
+
 const stats = openStats(statsPath());
 const options: DeliverOptions = {
   verifierUrl: VERIFIER_URL,
   limits: new PendingLimits(),
   store: fileStore(process.env.PENDING_DIR || fileURLToPath(new URL("../../pending/", import.meta.url))),
   record: (usage) => void stats.record(usage),
+  copiesDir: attestation ? copiesDir : undefined,
   hashAttachments: attestation
-    ? (message, proof) =>
-        hashAttachments(message, proof.timestamp, Buffer.from(proof.body_b64, "base64"), attestation.privateKey)
+    ? (message, proof, keep) =>
+        hashAttachments(message, proof.timestamp, Buffer.from(proof.body_b64, "base64"), attestation.privateKey, { keep })
     : undefined,
 };
 

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DiscordApi } from "../src/discord.ts";
-import { deliverProof, PendingLimits, resumePending, type PendingProof, type ProveRequest } from "../src/prove.ts";
+import type { KeptFile } from "../src/attest.ts";
+import { deliverProof, PendingLimits, PART_BYTES, partsOf, resumePending, type PendingProof, type ProveRequest } from "../src/prove.ts";
 import { fileStore } from "../src/pending.ts";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OutgoingMessage } from "../src/discord.ts";
 import { buildProofMessage, DESCRIPTION_LIMIT } from "../src/summary.ts";
-import type { Interaction, Message } from "../src/types.ts";
+import type { Attachment, Interaction, Message } from "../src/types.ts";
 
 const interaction: Interaction = {
   id: "100",
@@ -52,7 +53,7 @@ const buttons = (m: OutgoingMessage) =>
 // refuses, so the token can't be used up and the proof waits. Follow-ups are kept apart in
 // followUps so the other call lists stay short.
 function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimit = Infinity) {
-  const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string; data?: string }[] = [];
+  const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string; data?: string; images?: string[] }[] = [];
   const followUps: string[] = [];
   const shown: string[] = [];
   let next = 0;
@@ -62,8 +63,9 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
       if (failDm) throw new Error("no DMs");
       return "dm";
     },
-    send: async (channel, message, file) => {
-      calls.push({ call: "send", channel, message, file: file?.name, data: file?.data });
+    send: async (channel, message, file, images) => {
+      if (images?.some((f) => f.name.includes("refused"))) throw new Error("Request entity too large");
+      calls.push({ call: "send", channel, message, file: file?.name, data: file?.data as string | undefined, images: images?.map((f) => f.name) });
       return `m${next++}`;
     },
     edit: async (channel, id, message, file) => {
@@ -251,6 +253,82 @@ test("attachment hashes signed by the bot go into the proof file", async () => {
   });
   assert.deepEqual(seen, ["9 1800000000"]);
   assert.deepEqual(JSON.parse(calls[1]!.data!), { ...request.proof, attachment_hashes: hashes });
+});
+
+// Writes a copy the way hashing does. A size larger than the data makes a sparse file of that size.
+function keepFile(keep: { dir: string; copy: (a: Attachment, f: KeptFile) => void }, a: Attachment, data: string, size = data.length) {
+  const path = join(keep.dir, a.id);
+  writeFileSync(path, data);
+  if (size > data.length) truncateSync(path, size);
+  keep.copy(a, { path, bytes: size, release: () => {} });
+}
+
+test("the bot's copies of the attachments go with the proof, and the embed shows the copy", async () => {
+  const { api, calls, options } = recordingApi(false, [], 2);
+  const withFiles: ProveRequest = {
+    ...request,
+    message: {
+      ...message,
+      attachments: [
+        { id: "41", filename: "shot.png", size: 3, url: "https://cdn.discordapp.com/attachments/3/41/shot.png", content_type: "image/png" },
+        { id: "42", filename: "notes.txt", size: 2, url: "https://cdn.discordapp.com/attachments/3/42/notes.txt" },
+        { id: "43", filename: "big.zip", size: 1, url: "https://cdn.discordapp.com/attachments/3/43/big.zip" },
+      ],
+    },
+  };
+  const copiesDir = mkdtempSync(join(tmpdir(), "copies-"));
+  await deliverProof(api, withFiles, {
+    ...options(),
+    copiesDir,
+    hashAttachments: async (m, _p, keep) => {
+      keepFile(keep!, m.attachments![0]!, "png");
+      keepFile(keep!, m.attachments![1]!, "hi");
+      return { statement_b64: "c3RhdGVtZW50", signature: "ab" };
+    },
+  });
+  const sent = calls[1]!;
+  assert.deepEqual(sent.images, ["42-notes.txt", "41-shot.png"]);
+  assert.equal(embedOf(sent.message!).image!.url, "attachment://41-shot.png");
+  assert.match(field(sent.message!, "Attachments")!, /notes\.txt \(2 B\)\n.*big\.zip \(1 B, not attached\)/);
+  assert.deepEqual(readdirSync(copiesDir), []);
+});
+
+test("a file too big for one upload comes after the proof in parts, in messages of its own", async () => {
+  const { api, calls, options } = recordingApi(false, [], 2);
+  const small = { id: "41", filename: "a.png", size: 3, url: "https://cdn.discordapp.com/attachments/3/41/a.png", content_type: "image/png" };
+  const big = { id: "44", filename: "film.mp4", size: 45 * 1024 * 1024, url: "https://cdn.discordapp.com/attachments/3/44/film.mp4" };
+  const copiesDir = mkdtempSync(join(tmpdir(), "copies-"));
+  await deliverProof(api, { ...request, message: { ...message, attachments: [small, big] } }, {
+    ...options(),
+    copiesDir,
+    hashAttachments: async (_m, _p, keep) => {
+      keepFile(keep!, small, "png");
+      keepFile(keep!, big, "", big.size);
+      return { statement_b64: "c3RhdGVtZW50", signature: "ab" };
+    },
+  });
+  const sends = calls.filter((c) => c.call === "send");
+  assert.deepEqual(sends[0]!.images, ["41-a.png"]);
+  assert.match(field(sends[0]!.message!, "Attachments")!, /film\.mp4 \(45\.0 MB, sent below\)/);
+  assert.deepEqual(sends[1]!.images, ["44-film.mp4.part1of3", "44-film.mp4.part2of3", "44-film.mp4.part3of3"]);
+  assert.match(sends[1]!.message!.content!, /^44-film\.mp4 in 3 parts/);
+  assert.deepEqual(partsOf({ id: "44", name: "x", path: "", bytes: big.size, release: () => {} }).map((p) => p.end - p.start),
+    [PART_BYTES, PART_BYTES, big.size - 2 * PART_BYTES]);
+  assert.deepEqual(readdirSync(copiesDir), []);
+});
+
+test("if Discord refuses the copies, the proof goes without them", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { api, calls, options } = recordingApi(false, [], 2);
+  const a = { id: "41", filename: "refused.png", size: 3, url: "https://cdn.discordapp.com/attachments/3/41/refused.png", content_type: "image/png" };
+  await deliverProof(api, { ...request, message: { ...message, attachments: [a] } }, {
+    ...options(),
+    copiesDir: mkdtempSync(join(tmpdir(), "copies-")),
+    hashAttachments: async (_m, _p, keep) => (keepFile(keep!, a, "png"), { statement_b64: "c3RhdGVtZW50", signature: "ab" }),
+  });
+  assert.equal(calls[1]!.images, undefined);
+  assert.equal(calls[1]!.file, "message-9.proof.json");
+  assert.equal(embedOf(calls[1]!.message!).image!.url, a.url);
 });
 
 test("the proof is still sent if hashing fails", async (t) => {

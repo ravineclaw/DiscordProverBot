@@ -1,4 +1,6 @@
 import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from "node:crypto";
+import { open, unlink } from "node:fs/promises";
+import { join } from "node:path";
 import type { Attachment, Message } from "./types.ts";
 
 /**
@@ -32,16 +34,30 @@ export const converted = (a: Attachment) =>
   Boolean(a.original_content_type && a.content_type) &&
   a.original_content_type!.split(";")[0]!.trim() !== a.content_type!.split(";")[0]!.trim();
 
-// The most downloaded for one converted file, whose real size isn't signed. All of it counts
-// against MAX_TOTAL_BYTES, so ten converted images still fit.
-export const MAX_CONVERTED_BYTES = 20 * 1024 * 1024;
+// The most downloaded for one converted file, whose real size isn't signed: Discord's largest upload.
+export const MAX_CONVERTED_BYTES = 1024 * 1024 * 1024;
 
 /** The most a file can add to the download, which is what it costs in MAX_TOTAL_BYTES. */
 const maxBytes = (a: Attachment) => (converted(a) ? MAX_CONVERTED_BYTES : a.size);
 
-// Together, at most this much is downloaded per proof. Smallest first; the rest are left out.
-export const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 60_000;
+// Discord's largest upload, for Nitro, as of 2026-12. Larger files are left out.
+export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
+// Together, at most this much is downloaded per proof: ten files at the Nitro limit. Smallest first; the rest are left out.
+export const MAX_TOTAL_BYTES = 10 * MAX_FILE_BYTES;
+// At most this much is being downloaded or kept on disk for all proofs together.
+export const MAX_HELD_BYTES = 16 * MAX_FILE_BYTES;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
+let held = 0;
+/** Reserves room for a download, or false if all proofs together would hold too much. */
+function reserve(bytes: number): boolean {
+  if (held + bytes > MAX_HELD_BYTES) return false;
+  held += bytes;
+  return true;
+}
+/** Gives back room reserved for a download. Exported for copies, which keep theirs until deleted. */
+export const release = (bytes: number) => void (held = Math.max(0, held - bytes));
+export const heldBytes = () => held;
 const CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 
 /** The key from a 32-byte Ed25519 seed in hex. */
@@ -66,8 +82,13 @@ export const signedSha256 = (timestamp: string, body: Buffer) =>
 /**
  * Downloads a file and hashes it. Undefined if it can't be fetched or isn't the signed size.
  * A converted file may be any size up to MAX_CONVERTED_BYTES, since its signed size is of the converted copy.
+ * With keepPath, the bytes are also written there, so the copy is exactly what was hashed; it is deleted on failure.
  */
-export async function hashAttachment(a: Attachment, fetcher: typeof fetch = fetch): Promise<{ sha256: string; bytes: number } | undefined> {
+export async function hashAttachment(
+  a: Attachment,
+  fetcher: typeof fetch = fetch,
+  keepPath?: string,
+): Promise<{ sha256: string; bytes: number } | undefined> {
   const limit = maxBytes(a);
   let url: URL;
   try {
@@ -76,6 +97,8 @@ export async function hashAttachment(a: Attachment, fetcher: typeof fetch = fetc
     return undefined;
   }
   if (url.protocol !== "https:" || !CDN_HOSTS.has(url.hostname)) return undefined;
+  const out = keepPath ? await open(keepPath, "wx").catch(() => undefined) : undefined;
+  let ok = false;
   try {
     const response = await fetcher(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), redirect: "error" });
     if (!response.ok || !response.body) return undefined;
@@ -85,11 +108,24 @@ export async function hashAttachment(a: Attachment, fetcher: typeof fetch = fetc
       size += chunk.length;
       if (size > limit) return undefined;
       hash.update(chunk);
+      await out?.write(chunk);
     }
-    return size === a.size || converted(a) ? { sha256: hash.digest("hex"), bytes: size } : undefined;
+    if (size !== a.size && !converted(a)) return undefined;
+    ok = true;
+    return { sha256: hash.digest("hex"), bytes: size };
   } catch {
     return undefined;
+  } finally {
+    await out?.close().catch(() => {});
+    if (out && !ok) await unlink(keepPath!).catch(() => {});
   }
+}
+
+/** A downloaded copy on disk, exactly the hashed bytes. release() gives back its room once it is deleted. */
+export interface KeptFile {
+  path: string;
+  bytes: number;
+  release: () => void;
 }
 
 /**
@@ -102,19 +138,37 @@ export async function hashAttachments(
   timestamp: string,
   body: Buffer,
   privateKey: KeyObject,
-  { fetcher = fetch, now = Date.now }: { fetcher?: typeof fetch; now?: () => number } = {},
+  {
+    fetcher = fetch,
+    now = Date.now,
+    keep,
+  }: {
+    fetcher?: typeof fetch;
+    now?: () => number;
+    /** Writes each file into dir, which must exist, and hands over the copies that worked. */
+    keep?: { dir: string; copy: (a: Attachment, file: KeptFile) => void };
+  } = {},
 ): Promise<AttachmentHashes | undefined> {
   const seen = new Set<string>();
   const chosen: Attachment[] = [];
   let total = 0;
   for (const a of [...attachmentsOf(message)].sort((x, y) => maxBytes(x) - maxBytes(y))) {
-    if (seen.has(a.id) || !Number.isSafeInteger(a.size) || a.size < 0) continue;
+    if (seen.has(a.id) || !Number.isSafeInteger(a.size) || a.size < 0 || maxBytes(a) > MAX_FILE_BYTES) continue;
     if (total + maxBytes(a) > MAX_TOTAL_BYTES) break;
+    if (!/^[0-9]+$/.test(a.id) || !reserve(maxBytes(a))) continue;
     seen.add(a.id);
     total += maxBytes(a);
     chosen.push(a);
   }
-  const hashes = await Promise.all(chosen.map((a) => hashAttachment(a, fetcher)));
+  const hashes = await Promise.all(chosen.map((a) => hashAttachment(a, fetcher, keep && join(keep.dir, a.id))));
+  chosen.forEach((a, i) => {
+    const h = hashes[i];
+    // A copy keeps room for its real size until it is deleted; the rest of the reservation goes back now.
+    if (!keep || !h) return release(maxBytes(a));
+    release(maxBytes(a) - h.bytes);
+    let done = false;
+    keep.copy(a, { path: join(keep.dir, a.id), bytes: h.bytes, release: () => void (done || ((done = true), release(h.bytes))) });
+  });
   const files = chosen.flatMap((a, i) => {
     const h = hashes[i];
     if (!h) return [];

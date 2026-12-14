@@ -16,17 +16,23 @@ export interface OutgoingMessage {
   embeds?: unknown[];
   components?: unknown[];
   v2?: boolean;
+  /** Sent without a notification. */
+  silent?: boolean;
 }
+
+// Message flag that sends without a push or desktop notification.
+const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
 export interface ProofFile {
   name: string;
-  data: string;
+  data: string | Uint8Array | Blob;
 }
 
 export interface DiscordApi {
   openDm(userId: string): Promise<string>;
-  send(channelId: string, message: OutgoingMessage, file?: ProofFile): Promise<string>;
-  edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile): Promise<void>;
+  /** images are sent before the proof file, for the embed to show by attachment:// name. */
+  send(channelId: string, message: OutgoingMessage, file?: ProofFile, images?: ProofFile[]): Promise<string>;
+  edit(channelId: string, messageId: string, message: OutgoingMessage, file?: ProofFile, images?: ProofFile[]): Promise<void>;
   editReply(applicationId: string, token: string, content: string): Promise<void>;
   deleteReply(applicationId: string, token: string): Promise<void>;
   delete(channelId: string, messageId: string): Promise<void>;
@@ -77,19 +83,20 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-function messageInit(method: string, message: OutgoingMessage, file?: ProofFile): RequestInit {
-  const { v2, ...rest } = message;
-  const flags = v2 ? COMPONENTS_V2 : message.embeds?.length ? 0 : SUPPRESS_EMBEDS;
+function messageInit(method: string, message: OutgoingMessage, file?: ProofFile, images: ProofFile[] = []): RequestInit {
+  const { v2, silent, ...rest } = message;
+  const flags = (v2 ? COMPONENTS_V2 : message.embeds?.length ? 0 : SUPPRESS_EMBEDS) | (silent ? SUPPRESS_NOTIFICATIONS : 0);
+  const files = [...images.map((f) => ({ f, type: "application/octet-stream" })), ...(file ? [{ f: file, type: "application/json" }] : [])];
   const payload = {
     ...rest,
     flags,
     allowed_mentions: { parse: [] },
-    ...(file ? { attachments: [{ id: 0, filename: file.name }] } : {}),
+    ...(files.length ? { attachments: files.map(({ f }, id) => ({ id, filename: f.name })) } : {}),
   };
-  if (!file) return json(method, payload);
+  if (!files.length) return json(method, payload);
   const form = new FormData();
   form.set("payload_json", JSON.stringify(payload));
-  form.set("files[0]", new Blob([file.data], { type: "application/json" }), file.name);
+  files.forEach(({ f, type }, i) => form.set(`files[${i}]`, f.data instanceof Blob ? f.data : new Blob([f.data as BlobPart], { type }), f.name));
   return { method, body: form };
 }
 
@@ -100,13 +107,13 @@ export function discordApi(botToken: string): DiscordApi {
       return ((await response.json()) as { id: string }).id;
     },
 
-    async send(channelId, message, file) {
-      const response = await request(`/channels/${channelId}/messages`, messageInit("POST", message, file), botToken);
+    async send(channelId, message, file, images) {
+      const response = await request(`/channels/${channelId}/messages`, messageInit("POST", message, file, images), botToken);
       return ((await response.json()) as { id: string }).id;
     },
 
-    async edit(channelId, messageId, message, file) {
-      await request(`/channels/${channelId}/messages/${messageId}`, messageInit("PATCH", message, file), botToken);
+    async edit(channelId, messageId, message, file, images) {
+      await request(`/channels/${channelId}/messages/${messageId}`, messageInit("PATCH", message, file, images), botToken);
     },
 
     async editReply(applicationId, token, content) {

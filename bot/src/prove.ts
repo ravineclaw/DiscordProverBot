@@ -1,9 +1,12 @@
-import type { AttachmentHashes } from "./attest.ts";
+import { openAsBlob } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { AttachmentHashes, KeptFile } from "./attest.ts";
 import type { DiscordApi, ProofFile } from "./discord.ts";
 import { proofFileText, type Proof } from "./proof.ts";
-import { buildProofMessage, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
+import { buildProofMessage, copyName, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
 import { usageOf, type Delivery, type Usage } from "./stats.ts";
-import type { Interaction, Message, User } from "./types.ts";
+import type { Attachment, Interaction, Message, User } from "./types.ts";
 
 const CHECK_EVERY_MS = 30_000;
 const MAX_CHECKS = 60;
@@ -51,8 +54,17 @@ export interface DeliverOptions {
   wait?: (ms: number) => Promise<void>;
   /** Pause between the locking follow-ups, so each count can be read. */
   pause?: (ms: number) => Promise<void>;
-  /** Hashes the attachments and signs the hashes with the bot's key. Runs while the follow-ups are used up. */
-  hashAttachments?: (message: Message, proof: Proof) => Promise<AttachmentHashes | undefined>;
+  /**
+   * Hashes the attachments and signs the hashes with the bot's key. Runs while the follow-ups are used up.
+   * With keep, each file is also written into keep.dir, exactly as hashed, and handed to keep.copy.
+   */
+  hashAttachments?: (
+    message: Message,
+    proof: Proof,
+    keep?: { dir: string; copy: (a: Attachment, file: KeptFile) => void },
+  ) => Promise<AttachmentHashes | undefined>;
+  /** Folder for the copies of the attachments sent with the proof. Without it, none are sent. */
+  copiesDir?: string;
   /** Stores one use for the stats. Errors are logged, never shown to the user. */
   record?: (usage: Usage) => void;
 }
@@ -95,6 +107,101 @@ export interface PendingProof {
   invoker: User;
   proof: Proof;
   posted: Posted[];
+  /** The copies attached to the proof message. Only in memory, so gone after a restart. */
+  copies?: Copy[];
+  /** IDs of the attachments copied into the proof message. Kept, so a restart knows the waiting message holds them. */
+  copied?: string[];
+  /** IDs of the attachments sent in the messages after the proof. */
+  below?: string[];
+}
+
+/** The bot's copy of an attachment: exactly the bytes it hashed, on disk until the proof is done. */
+export type Copy = { id: string; name: string; path: string; bytes: number; release: () => void };
+
+// Largest file a bot can upload, measured 2026-12-14: 20 MiB passed at 19.8 and failed at 20.1. A little under, to be safe.
+export const PART_BYTES = 20 * 1024 * 1024 - 512 * 1024;
+// Files per message. On the proof message one of them is the proof file.
+const FILES_PER_MESSAGE = 10;
+
+/** Which copies go on the proof message: the smallest whole files, up to nine. The rest are sent after it. */
+export function splitCopies(copies: Copy[]): { attached: Copy[]; after: Copy[] } {
+  const sorted = [...copies].sort((x, y) => x.bytes - y.bytes);
+  const attached = sorted.filter((c) => c.bytes <= PART_BYTES).slice(0, FILES_PER_MESSAGE - 1);
+  return { attached, after: sorted.filter((c) => !attached.includes(c)) };
+}
+
+const blobOf = async (c: Copy) => (await openAsBlob(c.path)) as Blob;
+
+/** Sends with the copies, or without them if Discord refuses the upload, so the proof still arrives. */
+async function sendProof(
+  api: DiscordApi,
+  channel: string,
+  build: (state: State, copied: string[], after: string[]) => ReturnType<typeof buildProofMessage>,
+  state: State,
+  file: ProofFile | undefined,
+  copies: Copy[],
+  after: string[],
+): Promise<{ id: string; copied: string[] }> {
+  if (copies.length) {
+    try {
+      const images = await Promise.all(copies.map(async (c) => ({ name: c.name, data: await blobOf(c) })));
+      const copied = copies.map((c) => c.id);
+      return { id: await api.send(channel, build(state, copied, after), file, images), copied };
+    } catch (error) {
+      logError(error);
+    }
+  }
+  return { id: await api.send(channel, build(state, [], after), file), copied: [] };
+}
+
+type Piece = { id: string; file: () => Promise<ProofFile> };
+
+/** A file over PART_BYTES cut into numbered parts, which the verifier joins back together. */
+export function partsOf(c: Copy): { name: string; start: number; end: number }[] {
+  const count = Math.ceil(c.bytes / PART_BYTES);
+  const width = String(count).length;
+  return Array.from({ length: count }, (_, i) => ({
+    name: `${c.name}.part${String(i + 1).padStart(width, "0")}of${count}`,
+    start: i * PART_BYTES,
+    end: Math.min(c.bytes, (i + 1) * PART_BYTES),
+  }));
+}
+
+/**
+ * Sends the copies that didn't fit on the proof message, in messages that don't notify, ten files each.
+ * Whole files share messages; each split file gets messages of its own. Returns the IDs fully sent.
+ */
+async function sendAfter(api: DiscordApi, channel: string, copies: Copy[]): Promise<string[]> {
+  const groups: { label: string; pieces: Piece[] }[] = [];
+  const whole = copies.filter((c) => c.bytes <= PART_BYTES);
+  if (whole.length) {
+    groups.push({ label: "Attachments from the proof above", pieces: whole.map((c) => ({ id: c.id, file: async () => ({ name: c.name, data: await blobOf(c) }) })) });
+  }
+  for (const c of copies.filter((c) => c.bytes > PART_BYTES)) {
+    const pieces = partsOf(c).map((p) => ({ id: c.id, file: async () => ({ name: p.name, data: (await blobOf(c)).slice(p.start, p.end) }) }));
+    groups.push({ label: `${c.name} in ${pieces.length} parts. Drop them all on the verifier to join them`, pieces });
+  }
+  const failed = new Set<string>();
+  for (const { label, pieces } of groups) {
+    const count = Math.ceil(pieces.length / FILES_PER_MESSAGE);
+    for (let b = 0; b < count; b++) {
+      const batch = pieces.slice(b * FILES_PER_MESSAGE, (b + 1) * FILES_PER_MESSAGE);
+      try {
+        const files = await Promise.all(batch.map((p) => p.file()));
+        const content = count > 1 ? `${label}, ${b + 1}/${count}` : label;
+        await api.send(channel, { content: content.slice(0, 2000), silent: true }, undefined, files);
+      } catch (error) {
+        logError(error);
+        for (const p of batch) failed.add(p.id);
+      }
+    }
+  }
+  return [...new Set(copies.map((c) => c.id))].filter((id) => !failed.has(id));
+}
+
+async function deleteCopies(copies: Copy[], dir: string | undefined): Promise<void> {
+  for (const c of copies) c.release();
+  if (dir) await rm(dir, { recursive: true, force: true }).catch(logError);
 }
 
 /** Keeps waiting proofs somewhere that survives a restart. */
@@ -107,11 +214,13 @@ export interface PendingStore {
 const fileOf = (message: Message, proof: Proof): ProofFile =>
   ({ name: `message-${message.id}.proof.json`, data: proofFileText(proof) });
 
+type State = "waiting" | "sent" | "failed";
+
 function builder(p: Omit<PendingProof, "posted">, verifierUrl: string) {
   const signedAt = Number(p.proof.timestamp);
   const fileAt = signedAt + TOKEN_LIFETIME_SECONDS;
-  return (state: "waiting" | "sent" | "failed") =>
-    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, { fileAt, fileState: state });
+  return (state: State, copied: string[] = [], below: string[] = []) =>
+    buildProofMessage(p.interaction, p.message, signedAt, verifierUrl, { fileAt, fileState: state, copied, below });
 }
 
 async function post(
@@ -121,23 +230,38 @@ async function post(
 ): Promise<void> {
   const { verifierUrl, store } = options;
   const { application_id: appId, token } = interaction;
-  const hashing = options.hashAttachments?.(message, proof).catch((error) => (logError(error), undefined));
+  const all: Copy[] = [];
+  const dir = options.copiesDir && /^[0-9]+$/.test(interaction.id) ? join(options.copiesDir, interaction.id) : undefined;
+  const madeDir = dir ? await mkdir(dir, { recursive: true }).then(() => true, (error) => (logError(error), false)) : false;
+  const keep = madeDir
+    ? { dir: dir!, copy: (a: Attachment, f: KeptFile) => void all.push({ id: a.id, name: copyName(a), ...f }) }
+    : undefined;
+  const hashing = options.hashAttachments?.(message, proof, keep).catch((error) => (logError(error), undefined));
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
   const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
   const attachmentHashes = await hashing;
   if (attachmentHashes) proof = { ...proof, attachment_hashes: attachmentHashes };
+  // Copies only go with a signed hash, so each one can be checked against it on the verifier.
+  const { attached, after } = attachmentHashes ? splitCopies(all) : { attached: [], after: [] };
   const dmFile = instant ? fileOf(message, proof) : undefined;
   let delivered = false;
+  let copied: string[] = [];
 
   const posted: Posted[] = [];
   try {
     const channel = await api.openDm(invoker.id);
-    const id = await api.send(channel, build(instant ? "sent" : "waiting"), dmFile);
+    const sent = await sendProof(api, channel, build, instant ? "sent" : "waiting", dmFile, attached, after.map((c) => c.id));
     delivered = true;
-    if (!instant) posted.push({ channel, id });
+    copied = sent.copied;
+    if (!instant) posted.push({ channel, id: sent.id });
+    if (after.length) await sendAfter(api, channel, after);
   } catch (error) {
     logError(error);
   }
+  // The proof message keeps its copies until the finished proof replaces it; the rest are done with.
+  const kept = posted.length ? all.filter((c) => copied.includes(c.id)) : [];
+  if (!kept.length) await deleteCopies(all, madeDir ? dir : undefined);
+  else for (const c of all) if (!kept.includes(c)) c.release();
 
   await (delivered
     ? api.deleteReply(appId, token)
@@ -146,13 +270,19 @@ async function post(
   note(options, { interaction, message, invoker, proof }, !delivered ? "no_dm" : instant ? "instant" : "delayed");
   if (!posted.length) return;
 
-  const pending = { interaction, message, invoker, proof, posted };
+  const below = after.map((c) => c.id);
+  const saved: PendingProof = { interaction, message, invoker, proof, posted, copied, below };
   try {
-    store?.save(pending);
+    // The copies stay out of the store: too big, and the waiting message already holds them.
+    store?.save(saved);
   } catch (error) {
     logError(error);
   }
-  await finishProof(api, pending, options);
+  try {
+    await finishProof(api, { ...saved, copies: kept }, options);
+  } finally {
+    await deleteCopies(kept, dir);
+  }
 }
 
 const MAX_FOLLOW_UPS = 20;
@@ -207,16 +337,27 @@ export async function finishProof(api: DiscordApi, pending: PendingProof, option
   if (!dead) console.error(`Interaction ${interaction.id}: token still accepted, file not sent`);
 
   const file = dead ? fileOf(message, proof) : undefined;
-  const final = build(dead ? "sent" : "failed");
+  const state = dead ? "sent" : "failed";
+  const copied = pending.copied ?? [];
+  const below = pending.below ?? [];
+  const final = build(state, copied, below);
+  // After a restart the copies are gone from disk, but the waiting message still holds them.
+  const lostCopies = copied.length > 0 && !pending.copies?.length;
   for (const { channel, id } of posted) {
+    if (lostCopies) {
+      // An edit without files keeps the message's attachments, so the copies stay; the proof file comes on its own.
+      await api.edit(channel, id, final).catch(logError);
+      if (file) await api.send(channel, { content: "Proof file for the message above" }, file).catch(logError);
+      continue;
+    }
     // Edits don't notify, so the finished proof is sent as a new message and the waiting one
     // deleted: one notification, one message left. If sending fails, the waiting one is edited.
     try {
-      await api.send(channel, final, file);
+      await sendProof(api, channel, build, state, file, pending.copies ?? [], below);
       await api.delete(channel, id).catch(logError);
     } catch (error) {
       logError(error);
-      await api.edit(channel, id, final, file).catch(logError);
+      await api.edit(channel, id, build(state, [], below), file).catch(logError);
     }
   }
   try {

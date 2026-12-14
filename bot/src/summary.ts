@@ -48,11 +48,22 @@ function description(message: Message, limit: number): string | undefined {
 
 const isImage = (a: Attachment) => /^image\/(png|jpe?g|gif|webp)/.test(a.content_type ?? "");
 
+const shownAttachments = (message: Message) =>
+  [...(message.attachments ?? []), ...(message.message_snapshots?.flatMap((s) => s.message.attachments ?? []) ?? [])];
+
+/** The name of the bot's copy of an attachment in the DM: the attachment ID, then the original name. */
+export function copyName(a: Attachment): string {
+  const name = (a.filename ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(-80) || "file";
+  return `${a.id}-${name}`;
+}
+
 /** The proven message, drawn like a quoted Discord message. */
 function messageEmbed(
   message: Message,
   attachments: Attachment[],
   proof: { name: string; value: string; inline: boolean } | undefined,
+  copied: ReadonlySet<string>,
+  below: ReadonlySet<string>,
 ) {
   const { author } = message;
   // A display name could imitate someone else's handle, so it can't contain @. The real
@@ -78,12 +89,15 @@ function messageEmbed(
 
   const image = attachments.find(isImage);
   const others = attachments.filter((a) => a !== image);
-  if (image) embed.image = { url: image.url };
+  // The bot's own copy, attached to the DM, still shows after the original message is deleted.
+  if (image) embed.image = { url: copied.has(image.id) ? `attachment://${copyName(image)}` : image.url };
 
   const fields = [];
   if (message.edited_timestamp) fields.push({ name: "Edited", value: `<t:${seconds(message.edited_timestamp)}:f>`, inline: true });
   if (others.length) {
-    const list = others.map((a) => `📎 ${escapeMarkdown(a.filename)} (${size(a.size)})`).join("\n");
+    // Copies attached to the DM show as files under the embed, bigger ones come in the messages after it.
+    const note = (a: Attachment) => (below.has(a.id) ? ", sent below" : (copied.size || below.size) && !copied.has(a.id) ? ", not attached" : "");
+    const list = others.map((a) => `📎 ${escapeMarkdown(a.filename)} (${size(a.size)}${note(a)})`).join("\n");
     fields.push({ name: "Attachments", value: clip(list, FIELD_LIMIT), inline: false });
   }
   if (proof) fields.push(proof);
@@ -122,16 +136,21 @@ export function buildProofMessage(
   {
     fileAt,
     fileState = "sent",
+    copied = [],
+    below = [],
   }: {
     fileAt?: number;
     fileState?: "waiting" | "sent" | "failed";
+    /** IDs of the attachments whose copies are attached to the DM, named by copyName. */
+    copied?: string[];
+    /** IDs of the attachments whose copies come in the messages after the proof. */
+    below?: string[];
   } = {},
 ): OutgoingMessage {
-  const forwarded = message.message_snapshots?.flatMap((s) => s.message.attachments ?? []) ?? [];
-  const shown = [...(message.attachments ?? []), ...forwarded];
+  const shown = shownAttachments(message);
   const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
   return {
-    embeds: [messageEmbed(message, shown, proofField(fileState, fileAt))],
+    embeds: [messageEmbed(message, shown, proofField(fileState, fileAt), new Set(copied), new Set(below))],
     components: [{ type: 1, components: [button("Verify", verifierUrl), button("Open message", messageLink(interaction, message))] }],
   };
 }

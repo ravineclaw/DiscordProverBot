@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { test } from "node:test";
-import { attestationKey, hashAttachment, hashAttachments, signedSha256, type Statement } from "../src/attest.ts";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { attestationKey, hashAttachment, hashAttachments, heldBytes, release, signedSha256, type Statement } from "../src/attest.ts";
 import type { Attachment, Message } from "../src/types.ts";
 
 const SEED = "11".repeat(32);
@@ -74,12 +77,32 @@ test("a converted image is hashed as the link serves it, with its real size", as
   const result = await hashAttachments(message, "1", Buffer.from("{}"), privateKey, { fetcher });
   assert.deepEqual(decode(result!.statement_b64).files, [{ id: "5", size: 1, bytes: 22, sha256: sha("the original png bytes") }]);
   // Each converted file counts its full cap against the total, so the eleventh is left out.
-  const many = Array.from({ length: 11 }, (_, i) => ({ ...png, id: `c${i}`, url: `https://cdn.discordapp.com/attachments/1/c${i}/f` }));
+  const many = Array.from({ length: 11 }, (_, i) => ({ ...png, id: `10${i}`, url: `https://cdn.discordapp.com/attachments/1/10${i}/f` }));
   const served = Object.fromEntries(many.map((a) => [a.id, "png"]));
   const capped = await hashAttachments({ ...message, attachments: many }, "1", Buffer.from("{}"), privateKey, { fetcher: server(served) });
   assert.equal(decode(capped!.statement_b64).files.length, 10);
   // Not converted: the signed size must match.
   assert.equal(await hashAttachment({ ...png, original_content_type: "image/webp" }, fetcher), undefined);
+});
+
+test("keeps a copy on disk of exactly the hashed bytes, and none of a file that failed", async () => {
+  const message: Message = {
+    id: "9", channel_id: "3", author: { id: "7", username: "a" }, timestamp: "2026-12-01T10:00:00+00:00",
+    attachments: [file("31", "small"), file("32", "signed size"), file("33", "gone")],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "keep-"));
+  const copies: string[] = [];
+  const before = heldBytes();
+  const result = await hashAttachments(message, "1", Buffer.from("{}"), privateKey, {
+    fetcher: server({ "31": "small", "32": "a different size" }),
+    keep: { dir, copy: (a, f) => void copies.push(`${a.id} ${readFileSync(f.path, "utf8")} ${f.bytes}`) },
+  });
+  assert.deepEqual(copies, ["31 small 5"]);
+  assert.deepEqual(readdirSync(dir), ["31"]);
+  assert.equal(decode(result!.statement_b64).files.length, 1);
+  // The copy keeps its room until released; everything else was given back.
+  assert.equal(heldBytes() - before, 5);
+  release(5);
 });
 
 test("nothing to sign when no attachment could be hashed", async () => {

@@ -1,7 +1,7 @@
 import { openAsBlob } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { AttachmentHashes, KeptFile } from "./attest.ts";
+import { heldBytes, type AttachmentHashes, type KeptFile } from "./attest.ts";
 import type { DiscordApi, ProofFile } from "./discord.ts";
 import { proofFileText, type Proof } from "./proof.ts";
 import { buildProofMessage, copyName, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
@@ -229,6 +229,25 @@ async function sendAfter(api: DiscordApi, channel: string, copies: Copy[], pause
   return [...new Set(copies.map((c) => c.id))].filter((id) => !failed.has(id));
 }
 
+const mib = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+
+/**
+ * One line per proof in the journal, for finding slow or heavy proofs later: sizes and times only,
+ * never names, text or authors. Read with journalctl -u proverbot | grep Proof.
+ */
+function logTimes(id: string, all: Copy[], attached: Copy[], after: Copy[], started: number, hashedAt: number, instant: boolean) {
+  const now = Date.now();
+  const bytes = all.reduce((sum, c) => sum + c.bytes, 0);
+  const whole = after.filter((c) => c.bytes <= PART_BYTES).length;
+  const messages = Math.ceil(whole / FILES_PER_MESSAGE) +
+    after.filter((c) => c.bytes > PART_BYTES).reduce((sum, c) => sum + Math.ceil(Math.ceil(c.bytes / PART_BYTES) / FILES_PER_MESSAGE), 0);
+  console.log(
+    `Proof ${id}: ${all.length} files, ${mib(bytes)} MiB, hashed in ${((hashedAt - started) / 1000).toFixed(1)}s, ` +
+      `${attached.length} on the proof message, ${after.length} in ${messages} messages after it, ` +
+      `${instant ? "sent" : "first message sent"} in ${((now - started) / 1000).toFixed(1)}s, ${mib(heldBytes())} MiB held by all proofs`,
+  );
+}
+
 async function deleteCopies(copies: Copy[], dir: string | undefined): Promise<void> {
   for (const c of copies) c.release();
   if (dir) await rm(dir, { recursive: true, force: true }).catch(logError);
@@ -266,7 +285,11 @@ async function post(
   const keep = madeDir
     ? { dir: dir!, copy: (a: Attachment, f: KeptFile) => void all.push({ id: a.id, name: copyName(a), ...f }) }
     : undefined;
-  const hashing = options.hashAttachments?.(message, proof, keep).catch((error) => (logError(error), undefined));
+  const started = Date.now();
+  let hashedAt = started;
+  const hashing = options.hashAttachments?.(message, proof, keep)
+    .catch((error) => (logError(error), undefined))
+    .finally(() => void (hashedAt = Date.now()));
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
   const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
   const attachmentHashes = await hashing;
@@ -294,6 +317,7 @@ async function post(
   } catch (error) {
     logError(error);
   }
+  logTimes(interaction.id, all, attached, after, started, hashedAt, instant);
   // A waiting proof keeps the copies on its message and those still to send; otherwise all are done with.
   const kept = posted.length ? all.filter((c) => copied.includes(c.id) || after.includes(c)) : [];
   if (!kept.length) await deleteCopies(all, madeDir ? dir : undefined);

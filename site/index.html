@@ -522,7 +522,9 @@ function fileRow(entry) {
         if (!check) status.append(el("span", { className: "dim" }, loadErrors.has(a.id) ? `Not checked: ${loadErrors.get(a.id)}`
           : loading.has(a.id) ? "Loading from Discord" : onRequest.has(a.id) ? "Not checked: large, load it in the message below" : "Not checked"));
         // The name, then one line per checked copy: where it came from, then its results, in columns.
-        const checks = el("div", { className: "checks" }, sourceLabel(check) ?? el("span"), status);
+        // Nothing checked yet: the status takes the whole line, with no empty source column before it.
+        if (!check) status.style.gridColumn = "1 / -1";
+        const checks = el("div", { className: "checks" }, ...(check ? [sourceLabel(check)] : []), status);
         const other = hiddenUpload(a.id);
         if (other) checks.append(sourceLabel(other), tagRow(a, other, botHashes.get(a.id)));
         return el("li", {}, el("div", { className: "ahead" }, icon("file"), el("span", { className: "aname" }, a.filename)), checks);

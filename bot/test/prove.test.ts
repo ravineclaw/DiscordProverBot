@@ -198,12 +198,49 @@ test("edits the waiting DM if the finished proof can't be sent as a new message"
   const send = api.send;
   let sends = 0;
   api.send = async (...args) => {
-    if (++sends === 2) throw new Error("send failed");
+    if (++sends === 2) throw new Error("Discord POST failed: 403 {}");
     return send(...args);
   };
   await deliverProof(api, request, options());
   assert.equal(calls.at(-1)!.call, "edit m0");
   assert.equal(calls.at(-1)!.file, "message-9.proof.json");
+});
+
+test("a send that fails for a passing reason is tried again, a refusal is not", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { api, calls, options } = recordingApi(false, [], 2);
+  const send = api.send;
+  let tries = 0;
+  api.send = async (...args) => {
+    if (++tries <= 2) throw new Error("Discord POST failed: 502 bad gateway");
+    return send(...args);
+  };
+  await deliverProof(api, request, options());
+  assert.equal(tries, 3);
+  assert.equal(calls.filter((c) => c.call === "send").length, 1);
+});
+
+test("two proofs to the same DM never mix: each one's messages come together, in order", async () => {
+  const { api, calls, options } = recordingApi(false, [], 2);
+  const send = api.send;
+  // The first proof's sends are slow, so without the queue the second would get in between.
+  api.send = async (channel, message, file, images) => {
+    if (message.content?.includes("first")) await new Promise((r) => setTimeout(r, 20));
+    return send(channel, message, file, images);
+  };
+  const big = (id: string, name: string) => ({ id, filename: name, size: 45 * 1024 * 1024, url: `https://cdn.discordapp.com/attachments/3/${id}/${name}` });
+  const run = (id: string, name: string) => {
+    const a = big(id, name);
+    const copiesDir = mkdtempSync(join(tmpdir(), "copies-"));
+    return deliverProof(api, { ...request, interaction: { ...interaction, id: `10${id}` }, message: { ...message, id, attachments: [a] } }, {
+      ...options(),
+      copiesDir,
+      hashAttachments: async (_m, _p, keep) => (keepFile(keep!, a, "", a.size), { statement_b64: "c3RhdGVtZW50", signature: "ab" }),
+    });
+  };
+  await Promise.all([run("51", "first.mp4"), run("52", "second.mp4")]);
+  const order = calls.filter((c) => c.call === "send").map((c) => c.file ?? c.message!.content!.split(" ")[0]);
+  assert.deepEqual(order, ["message-51.proof.json", "51-first.mp4", "message-52.proof.json", "52-second.mp4"]);
 });
 
 test("a display name can't pretend to be another @username", () => {

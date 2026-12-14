@@ -111,8 +111,10 @@ export interface PendingProof {
   copies?: Copy[];
   /** IDs of the attachments copied into the proof message. Kept, so a restart knows the waiting message holds them. */
   copied?: string[];
-  /** IDs of the attachments sent in the messages after the proof. */
+  /** IDs of the attachments to send in the messages after the proof. */
   below?: string[];
+  /** Their copies, sent after the finished proof. Only in memory, so gone after a restart. */
+  afterCopies?: Copy[];
 }
 
 /** The bot's copy of an attachment: exactly the bytes it hashed, on disk until the proof is done. */
@@ -132,6 +134,33 @@ export function splitCopies(copies: Copy[]): { attached: Copy[]; after: Copy[] }
 
 const blobOf = async (c: Copy) => (await openAsBlob(c.path)) as Blob;
 
+// Everything the bot sends to one DM goes through that DM's queue, one message at a time, so two
+// proofs never mix and parts always arrive in order after their proof.
+const queues = new Map<string, Promise<unknown>>();
+export function inOrder<T>(channel: string, run: () => Promise<T>): Promise<T> {
+  const result = (queues.get(channel) ?? Promise.resolve()).then(run, run);
+  const tail = result.catch(() => {});
+  queues.set(channel, tail);
+  void tail.then(() => { if (queues.get(channel) === tail) queues.delete(channel); });
+  return result;
+}
+
+// A send that fails for a passing reason (Discord down, network, timeout) is tried again before
+// moving on, so nothing is skipped. A refusal (4xx other than 429, which request() already waits out) is final.
+const RETRIES = 4;
+async function retried<T>(send: () => Promise<T>, pause: (ms: number) => Promise<void>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send();
+    } catch (error) {
+      const status = Number(/ failed: (\d{3}) /.exec(error instanceof Error ? error.message : "")?.[1]);
+      if ((status >= 400 && status < 500) || attempt >= RETRIES) throw error;
+      logError(error);
+      await pause(2000 * 2 ** attempt);
+    }
+  }
+}
+
 /** Sends with the copies, or without them if Discord refuses the upload, so the proof still arrives. */
 async function sendProof(
   api: DiscordApi,
@@ -141,17 +170,18 @@ async function sendProof(
   file: ProofFile | undefined,
   copies: Copy[],
   after: string[],
+  pause: (ms: number) => Promise<void>,
 ): Promise<{ id: string; copied: string[] }> {
   if (copies.length) {
     try {
       const images = await Promise.all(copies.map(async (c) => ({ name: c.name, data: await blobOf(c) })));
       const copied = copies.map((c) => c.id);
-      return { id: await api.send(channel, build(state, copied, after), file, images), copied };
+      return { id: await retried(() => api.send(channel, build(state, copied, after), file, images), pause), copied };
     } catch (error) {
       logError(error);
     }
   }
-  return { id: await api.send(channel, build(state, [], after), file), copied: [] };
+  return { id: await retried(() => api.send(channel, build(state, [], after), file), pause), copied: [] };
 }
 
 type Piece = { id: string; file: () => Promise<ProofFile> };
@@ -171,7 +201,7 @@ export function partsOf(c: Copy): { name: string; start: number; end: number }[]
  * Sends the copies that didn't fit on the proof message, in messages that don't notify, ten files each.
  * Whole files share messages; each split file gets messages of its own. Returns the IDs fully sent.
  */
-async function sendAfter(api: DiscordApi, channel: string, copies: Copy[]): Promise<string[]> {
+async function sendAfter(api: DiscordApi, channel: string, copies: Copy[], pause: (ms: number) => Promise<void>): Promise<string[]> {
   const groups: { label: string; pieces: Piece[] }[] = [];
   const whole = copies.filter((c) => c.bytes <= PART_BYTES);
   if (whole.length) {
@@ -189,7 +219,7 @@ async function sendAfter(api: DiscordApi, channel: string, copies: Copy[]): Prom
       try {
         const files = await Promise.all(batch.map((p) => p.file()));
         const content = count > 1 ? `${label}, ${b + 1}/${count}` : label;
-        await api.send(channel, { content: content.slice(0, 2000), silent: true }, undefined, files);
+        await retried(() => api.send(channel, { content: content.slice(0, 2000), silent: true }, undefined, files), pause);
       } catch (error) {
         logError(error);
         for (const p of batch) failed.add(p.id);
@@ -247,19 +277,25 @@ async function post(
   let delivered = false;
   let copied: string[] = [];
 
+  const pause = options.pause ?? sleep;
+  const below = after.map((c) => c.id);
   const posted: Posted[] = [];
   try {
     const channel = await api.openDm(invoker.id);
-    const sent = await sendProof(api, channel, build, instant ? "sent" : "waiting", dmFile, attached, after.map((c) => c.id));
-    delivered = true;
-    copied = sent.copied;
-    if (!instant) posted.push({ channel, id: sent.id });
-    if (after.length) await sendAfter(api, channel, after);
+    // The proof first, then the files that didn't fit on it, as one turn of the DM's queue.
+    // A proof that has to wait sends those files after its finished message instead.
+    await inOrder(channel, async () => {
+      const sent = await sendProof(api, channel, build, instant ? "sent" : "waiting", dmFile, attached, below, pause);
+      delivered = true;
+      copied = sent.copied;
+      if (!instant) posted.push({ channel, id: sent.id });
+      else if (after.length) await sendAfter(api, channel, after, pause);
+    });
   } catch (error) {
     logError(error);
   }
-  // The proof message keeps its copies until the finished proof replaces it; the rest are done with.
-  const kept = posted.length ? all.filter((c) => copied.includes(c.id)) : [];
+  // A waiting proof keeps the copies on its message and those still to send; otherwise all are done with.
+  const kept = posted.length ? all.filter((c) => copied.includes(c.id) || after.includes(c)) : [];
   if (!kept.length) await deleteCopies(all, madeDir ? dir : undefined);
   else for (const c of all) if (!kept.includes(c)) c.release();
 
@@ -270,16 +306,15 @@ async function post(
   note(options, { interaction, message, invoker, proof }, !delivered ? "no_dm" : instant ? "instant" : "delayed");
   if (!posted.length) return;
 
-  const below = after.map((c) => c.id);
   const saved: PendingProof = { interaction, message, invoker, proof, posted, copied, below };
   try {
-    // The copies stay out of the store: too big, and the waiting message already holds them.
+    // The copies stay out of the store: too big, and the waiting message already holds its own.
     store?.save(saved);
   } catch (error) {
     logError(error);
   }
   try {
-    await finishProof(api, { ...saved, copies: kept }, options);
+    await finishProof(api, { ...saved, copies: kept.filter((c) => copied.includes(c.id)), afterCopies: after }, options);
   } finally {
     await deleteCopies(kept, dir);
   }
@@ -339,26 +374,32 @@ export async function finishProof(api: DiscordApi, pending: PendingProof, option
   const file = dead ? fileOf(message, proof) : undefined;
   const state = dead ? "sent" : "failed";
   const copied = pending.copied ?? [];
-  const below = pending.below ?? [];
+  // After a restart the copies are gone from disk. The waiting message still holds its own;
+  // the ones meant for after it can't be sent, and the finished proof says so.
+  const afterCopies = pending.afterCopies ?? [];
+  const below = afterCopies.length ? (pending.below ?? []) : [];
   const final = build(state, copied, below);
-  // After a restart the copies are gone from disk, but the waiting message still holds them.
   const lostCopies = copied.length > 0 && !pending.copies?.length;
+  const pause = options.pause ?? sleep;
   for (const { channel, id } of posted) {
-    if (lostCopies) {
-      // An edit without files keeps the message's attachments, so the copies stay; the proof file comes on its own.
-      await api.edit(channel, id, final).catch(logError);
-      if (file) await api.send(channel, { content: "Proof file for the message above" }, file).catch(logError);
-      continue;
-    }
-    // Edits don't notify, so the finished proof is sent as a new message and the waiting one
-    // deleted: one notification, one message left. If sending fails, the waiting one is edited.
-    try {
-      await sendProof(api, channel, build, state, file, pending.copies ?? [], below);
-      await api.delete(channel, id).catch(logError);
-    } catch (error) {
-      logError(error);
-      await api.edit(channel, id, build(state, [], below), file).catch(logError);
-    }
+    await inOrder(channel, async () => {
+      if (lostCopies) {
+        // An edit without files keeps the message's attachments, so the copies stay; the proof file comes on its own.
+        await api.edit(channel, id, final).catch(logError);
+        if (file) await retried(() => api.send(channel, { content: "Proof file for the message above" }, file), pause).catch(logError);
+        return;
+      }
+      // Edits don't notify, so the finished proof is sent as a new message and the waiting one
+      // deleted: one notification, one message left. If sending fails, the waiting one is edited.
+      try {
+        await sendProof(api, channel, build, state, file, pending.copies ?? [], below, pause);
+        await api.delete(channel, id).catch(logError);
+      } catch (error) {
+        logError(error);
+        await api.edit(channel, id, build(state, [], below), file).catch(logError);
+      }
+      if (afterCopies.length) await sendAfter(api, channel, afterCopies, pause);
+    });
   }
   try {
     store?.remove(interaction.id);

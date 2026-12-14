@@ -64,6 +64,8 @@
   .channel .avatar { position: static; width: 24px; height: 24px; font-size: 12px; flex: none; }
   .channel .title { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 20px; }
   .channel .title.person { cursor: pointer; }
+  .channel .topic .member { color: var(--d-head); cursor: pointer; }
+  .channel .topic .member:hover { text-decoration: underline; }
   .channel .topic { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--d-muted); font-size: 14px; font-weight: 500; line-height: 18px; border-left: 1px solid var(--d-line); padding-left: 8px; margin-left: 4px; }
   .msg { position: relative; padding: 2px 48px 2px 72px; min-height: 22px; outline: none; border-radius: 0 4px 4px 0; }
   .msg.first { margin-top: 17px; }
@@ -327,7 +329,7 @@ async function matchLoose() {
     item.sha ??= await sha256Hex(await item.file.arrayBuffer());
     let match = all.find((c) => botHashes.get(c.id)?.sha256 === item.sha);
     for (const c of all) {
-      if (match || botHashes.has(c.id) || c.size !== item.file.size) continue;
+      if (match || botHashes.has(c.id) || (expectedSize(c) ?? item.file.size) !== item.file.size) continue;
       if (!(await compare(c, item.file)).differences.length) match = c;
     }
     if (match) {
@@ -418,7 +420,8 @@ async function checkHashes(entry, signed) {
     const hashes = new Map();
     for (const f of statement.files) {
       if (known.get(f?.id)?.size !== f.size || typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) throw 0;
-      hashes.set(f.id, { sha256: f.sha256, at: statement.hashed_at });
+      if (f.bytes !== undefined && !(Number.isSafeInteger(f.bytes) && f.bytes >= 0)) throw 0;
+      hashes.set(f.id, { sha256: f.sha256, bytes: f.bytes ?? f.size, at: statement.hashed_at });
     }
     entry.hashes = hashes;
   } catch {
@@ -1080,8 +1083,25 @@ function conversation(records) {
   return nodes;
 }
 
+// Who was in a DM: the recipients Discord signed, plus whoever ran the command there, since they had to be in it.
+function dmMembers(info, records) {
+  const members = new Map();
+  const add = (u) => { if (isId(u?.id) && !members.has(u.id)) members.set(u.id, u); };
+  for (const r of records) for (const v of r.history) for (const p of v.proofs) add(p.interaction.member?.user ?? p.interaction.user);
+  for (const u of Array.isArray(info?.recipients) ? info.recipients : []) add(u);
+  const people = [...members.values()];
+  const parts = [info?.type === 3 ? "Group DM with " : people.length === 2 ? "DM between " : "DM with "];
+  people.forEach((u, i) => {
+    if (i) parts.push(i === people.length - 1 ? " and " : ", ");
+    parts.push(asUser(el("span", { className: "member" }, `@${u.username}`), u));
+  });
+  const tip = ["Signed by Discord: the channel's recipients and who ran the command there",
+    ...people.map((u) => `${u.username} (${u.id})`)].join("\n");
+  return tipped(el("span", { className: "topic" }, ...parts), tip);
+}
+
 // A channel header as Discord draws it: the other person in a DM, otherwise the channel name. IDs are in its right click menu.
-function channelHeader({ guildId, channelId, threadId, parent, name, info }) {
+function channelHeader({ guildId, channelId, threadId, parent, name, info }, records) {
   const recipients = Array.isArray(info?.recipients) ? info.recipients.filter((u) => isId(u?.id)) : [];
   const person = !guildId && recipients.length === 1 ? recipients[0] : null;
   let title = name || "";
@@ -1092,8 +1112,9 @@ function channelHeader({ guildId, channelId, threadId, parent, name, info }) {
   const titleNode = el("span", { className: "title" }, title);
   const lead = person ? avatar(person) : icon(threadId ? "thread" : guildId ? "hash" : "at");
   if (person) { asUser(lead, person); asUser(titleNode, person); titleNode.classList.add("person"); }
-  const topic = "There may be unproven messages between these";
-  const node = el("div", { className: "channel" }, lead, titleNode, tipped(el("span", { className: "topic" }, topic), topic));
+  const gap = "There may be unproven messages between these";
+  const topic = guildId ? tipped(el("span", { className: "topic" }, gap), gap) : dmMembers(info, records);
+  const node = el("div", { className: "channel" }, lead, titleNode, topic);
   node.oncontextmenu = (e) => {
     e.preventDefault();
     const [x, y] = menuPoint(e, node);
@@ -1108,7 +1129,7 @@ function channelHeader({ guildId, channelId, threadId, parent, name, info }) {
   return node;
 }
 
-const slice = (where, records) => el("div", { className: "discord" }, channelHeader(where), ...conversation(records));
+const slice = (where, records) => el("div", { className: "discord" }, channelHeader(where, records), ...conversation(records));
 
 function refreshHashes() {
   botHashes.clear();
@@ -1187,6 +1208,9 @@ async function loadOne(a) {
   let url;
   try { url = new URL(a.url); } catch { return fail("No link in the proof"); }
   if (url.protocol !== "https:" || !["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)) return fail("Link isn't on Discord");
+  // Discord's 404 for an expired link has no CORS header, so the browser only sees a network error. ex is the expiry, in hex seconds.
+  const expires = parseInt(url.searchParams.get("ex") ?? "", 16);
+  if (expires * 1000 < Date.now()) return fail(`Link expired ${when(expires * 1000)}`);
   let reason = "Couldn't reach Discord";
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
@@ -1254,7 +1278,7 @@ function attachment(a) {
     el("div", { className: "top" }, icon("file"),
       el("div", { className: "meta" },
         el("div", { className: "fname" }, a.filename),
-        el("div", { className: "fsize" }, bytesText(a.size))),
+        el("div", { className: "fsize" }, bytesText(expectedSize(a) ?? a.size))),
       check && tipped(el("button", { className: "compare", type: "button", ariaLabel: "Download", onclick: () => save(check.file, a.filename) }, icon("download")), "Download"),
       tipped(el("button", { className: "compare", type: "button", ariaLabel: "Compare a file", onclick: () => input.click() }, icon("upload")), "Compare a file"),
       input),
@@ -1296,7 +1320,7 @@ function tagRow(a, check, hash) {
     if (hash) row.append(tag("", "shield", "Hash signed by the bot", `SHA-256\n${hash.sha256}`));
     return row;
   }
-  const signed = ["size", a.content_type && "type", a.width && a.height && "dimensions"].filter(Boolean);
+  const signed = [expectedSize(a) !== null && "size", served(a) && "type", a.width && a.height && "dimensions"].filter(Boolean);
   const list = signed.length > 1 ? `${signed.slice(0, -1).join(", ")} and ${signed.at(-1)}` : signed[0];
   row.append(check.differences.length
     ? tag("bad", "cross", "Differs from Discord's signed details", check.differences.join("\n"))
@@ -1324,6 +1348,14 @@ function result(a, check, hash, row = tagRow(a, check, hash)) {
   return out;
 }
 
+// Discord now converts some uploads (a PNG kept as WebP). It then signs the converted type and size,
+// but the link still serves the original, so the original type is what to expect and the signed size says nothing.
+const typeOf = (t) => (typeof t === "string" ? t.split(";")[0].trim() : "");
+const converted = (a) => Boolean(typeOf(a.original_content_type) && typeOf(a.content_type)) && typeOf(a.original_content_type) !== typeOf(a.content_type);
+const served = (a) => typeOf(a.original_content_type) || typeOf(a.content_type);
+// The size the file should be: the bot's when it signed one, else Discord's unless the file was converted.
+const expectedSize = (a) => botHashes.get(a.id)?.bytes ?? (converted(a) ? null : a.size);
+
 // Checks a file the user chose against the signed details and the bot's hash.
 async function compare(a, file, fromDiscord = false) {
   const image = await new Promise((resolve) => {
@@ -1334,11 +1366,13 @@ async function compare(a, file, fromDiscord = false) {
   });
   const differences = [];
   const differ = (label, signed, actual) => { if (signed !== actual) differences.push(`${label}: signed ${signed}, yours ${actual}`); };
-  differ("Size", bytesText(a.size), bytesText(file.size));
-  if (a.content_type) differ("Type", a.content_type.split(";")[0], file.type || "unknown");
-  if (a.width && a.height) differ("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image");
-  if (a.size !== file.size && !differences.length) differences.push(`Size: signed ${a.size} bytes, yours ${file.size} bytes`);
   const hash = botHashes.get(a.id);
+  const size = expectedSize(a);
+  if (size !== null) differ("Size", bytesText(size), bytesText(file.size));
+  const type = served(a);
+  if (type) differ("Type", type, file.type || "unknown");
+  if (a.width && a.height) differ("Dimensions", `${a.width}×${a.height}`, image ? `${image.naturalWidth}×${image.naturalHeight}` : "not an image");
+  if (size !== null && size !== file.size && !differences.length) differences.push(`Size: signed ${size} bytes, yours ${file.size} bytes`);
   const exact = Boolean(hash) && (await sha256Hex(await file.arrayBuffer())) === hash.sha256;
   return { image, exact, differences, fromDiscord, file };
 }

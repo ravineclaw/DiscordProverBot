@@ -2,6 +2,7 @@ import type { KeyObject } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { buildProof } from "./proof.ts";
 import type { ProveRequest } from "./prove.ts";
+import type { Refresher } from "./refresh.ts";
 import type { AppEvent, Interaction } from "./types.ts";
 import { verifySignature } from "./verify.ts";
 
@@ -14,6 +15,8 @@ export interface ServerOptions {
   prove: (request: ProveRequest) => Promise<void>;
   /** Called for each app event Discord sends, such as the app being added or removed. */
   event?: (event: NonNullable<AppEvent["event"]>) => void;
+  /** Gives fresh links for the attachments in a proof posted to /api/refresh-links. */
+  refresher?: Refresher;
   now?: () => number;
 }
 
@@ -36,6 +39,7 @@ export function createInteractionServer(options: ServerOptions): Server {
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.url === "/api/refresh-links" && options.refresher) return refreshLinks(req, res, options.refresher);
     if (req.url !== "/api/interactions") return end(res, 404);
     if (req.method !== "POST") return end(res, 405);
 
@@ -75,6 +79,32 @@ export function createInteractionServer(options: ServerOptions): Server {
       if (!res.headersSent) end(res, 500);
     });
   });
+}
+
+// The verifier page calls this from another origin. The body is sent as text/plain, so there is no preflight.
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type" };
+
+async function refreshLinks(req: IncomingMessage, res: ServerResponse, refresher: Refresher): Promise<void> {
+  if (req.method === "OPTIONS") return void res.writeHead(204, CORS).end();
+  if (req.method !== "POST") return void res.writeHead(405, CORS).end();
+  const body = await readBody(req);
+  if (!body) return void res.writeHead(413, CORS).end();
+  let proof: unknown;
+  try {
+    proof = JSON.parse(body.toString("utf8"));
+  } catch {
+    return void res.writeHead(400, CORS).end();
+  }
+  let links: Record<string, string> | null;
+  try {
+    links = await refresher.refresh(proof);
+  } catch (error) {
+    if (!(error instanceof Error && error.message === "busy")) console.error(error instanceof Error ? error.message : error);
+    return void res.writeHead(503, CORS).end();
+  }
+  if (!links) return void res.writeHead(401, CORS).end();
+  res.writeHead(200, { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify({ links }));
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer | null> {

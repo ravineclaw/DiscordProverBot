@@ -5,6 +5,7 @@ import { discordApi, fetchApplication } from "./discord.ts";
 import { fileStore } from "./pending.ts";
 import { openStats, statsPath } from "./stats.ts";
 import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from "./prove.ts";
+import { createRefresher, discordRefresh } from "./refresh.ts";
 import { createInteractionServer } from "./server.ts";
 import { publicKeyFromHex } from "./verify.ts";
 
@@ -39,8 +40,10 @@ const options: DeliverOptions = {
 const resumed = resumePending(api, options);
 if (resumed) console.log(`Resumed ${resumed} waiting proofs`);
 
+const publicKey = publicKeyFromHex(application.verify_key);
 createInteractionServer({
-  publicKey: publicKeyFromHex(application.verify_key),
+  publicKey,
+  refresher: createRefresher(publicKey, discordRefresh(botToken)),
   publicKeyHex: application.verify_key,
   prove: (request) => deliverProof(api, request, options),
   event: (event) => {

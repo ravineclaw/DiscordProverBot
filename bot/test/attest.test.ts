@@ -73,6 +73,11 @@ test("a converted image is hashed as the link serves it, with its real size", as
   const message: Message = { id: "9", channel_id: "3", author: { id: "7", username: "a" }, timestamp: "2026-12-01T10:00:00+00:00", attachments: [png] };
   const result = await hashAttachments(message, "1", Buffer.from("{}"), privateKey, { fetcher });
   assert.deepEqual(decode(result!.statement_b64).files, [{ id: "5", size: 1, bytes: 22, sha256: sha("the original png bytes") }]);
+  // Each converted file counts its full cap against the total, so the eleventh is left out.
+  const many = Array.from({ length: 11 }, (_, i) => ({ ...png, id: `c${i}`, url: `https://cdn.discordapp.com/attachments/1/c${i}/f` }));
+  const served = Object.fromEntries(many.map((a) => [a.id, "png"]));
+  const capped = await hashAttachments({ ...message, attachments: many }, "1", Buffer.from("{}"), privateKey, { fetcher: server(served) });
+  assert.equal(decode(capped!.statement_b64).files.length, 10);
   // Not converted: the signed size must match.
   assert.equal(await hashAttachment({ ...png, original_content_type: "image/webp" }, fetcher), undefined);
 });

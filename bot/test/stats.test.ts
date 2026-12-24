@@ -34,10 +34,10 @@ test("a use keeps counts but no text, file names, links or token", () => {
 
 test("the same interaction is stored once", () => {
   const stats = openStats(":memory:");
-  const usage = usageOf(interaction, message, invoker, 1800000000, "recovered");
+  const usage = usageOf(interaction, message, invoker, 1800000000, "delayed");
   assert.equal(stats.record(usage), true);
   assert.equal(stats.record({ ...usage, delivery: "instant" }), false);
-  assert.deepEqual({ ...stats.db.prepare("SELECT COUNT(*) n, delivery FROM uses").get() }, { n: 1, delivery: "recovered" });
+  assert.deepEqual({ ...stats.db.prepare("SELECT COUNT(*) n, delivery FROM uses").get() }, { n: 1, delivery: "delayed" });
 });
 
 test("stores adds and removals to a user's account, and nothing else", () => {

@@ -139,7 +139,7 @@ if (num(t.uses)) {
   console.log(dim(`  Most files on one message ${num(files.most)}, average text length ${Math.round(num(files.avgLen))} characters`));
 
   section("Delivery");
-  const names: Record<string, string> = { instant: "file at once", delayed: "file after 15 min", no_dm: "DM failed", busy: "too busy", recovered: "recovered" };
+  const names: Record<string, string> = { instant: "file at once", delayed: "file after 15 min", no_dm: "DM failed", busy: "too busy" };
   bars(rows("SELECT delivery, COUNT(*) n FROM uses GROUP BY delivery ORDER BY n DESC")
     .map((r) => ({ label: names[String(r.delivery)] ?? String(r.delivery), value: num(r.n) })),
     (s) => green(s));

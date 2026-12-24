@@ -9,7 +9,7 @@ import type { AppEvent, Attachment, Interaction, Message, User } from "./types.t
 // No message text, file names, links, attachment contents or IDs of other people are kept.
 
 /** How the proof reached the user. */
-export type Delivery = "instant" | "delayed" | "no_dm" | "busy" | "recovered";
+export type Delivery = "instant" | "delayed" | "no_dm" | "busy";
 
 export interface Usage {
   interaction_id: string;

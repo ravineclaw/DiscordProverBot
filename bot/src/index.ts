@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attestationKey, hashAttachments } from "./attest.ts";
 import { required } from "./config.ts";
-import { discordApi, fetchApplication } from "./discord.ts";
+import { discordApi, fetchApplication, retried } from "./discord.ts";
 import { fileStore } from "./pending.ts";
 import { openStats, statsPath } from "./stats.ts";
 import { deliverProof, PendingLimits, resumePending, type DeliverOptions } from "./prove.ts";
@@ -15,7 +15,8 @@ import { publicKeyFromHex } from "./verify.ts";
 const VERIFIER_URL = "https://prover.ravineclaw.dev/";
 
 const botToken = required("DISCORD_BOT_TOKEN");
-const application = await fetchApplication(botToken);
+// System updates restart the bot and DNS together, so the first call can fail for a moment.
+const application = await retried(() => fetchApplication(botToken));
 if (application.id !== required("DISCORD_APPLICATION_ID")) {
   throw new Error("DISCORD_APPLICATION_ID does not match the bot token");
 }

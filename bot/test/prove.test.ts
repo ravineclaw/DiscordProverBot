@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DiscordApi } from "../src/discord.ts";
+import { retried, type DiscordApi } from "../src/discord.ts";
 import type { KeptFile } from "../src/attest.ts";
 import { deliverProof, PendingLimits, PART_BYTES, partsOf, resumePending, type PendingProof, type ProveRequest } from "../src/prove.ts";
 import { fileStore } from "../src/pending.ts";
@@ -51,16 +51,18 @@ const buttons = (m: OutgoingMessage) =>
 // tokenAnswers lists what each token check returns; once it runs out, the token is rejected.
 // followUpLimit is how many follow-ups Discord accepts before refusing; by default it never
 // refuses, so the token can't be used up and the proof waits. Follow-ups are kept apart in
-// followUps so the other call lists stay short.
+// followUps so the other call lists stay short. Like Discord, the first follow-up is the hidden
+// reply itself, so deleting it deletes the reply.
 function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimit = Infinity) {
   const calls: { call: string; channel?: string; message?: OutgoingMessage; file?: string; data?: string; images?: string[] }[] = [];
   const followUps: string[] = [];
   const shown: string[] = [];
   let next = 0;
+  const replyGone = () => followUps.includes("delete f0");
   const api: DiscordApi = {
     openDm: async () => {
       calls.push({ call: "openDm" });
-      if (failDm) throw new Error("no DMs");
+      if (failDm) throw new Error("Discord POST failed: 403 no DMs");
       return "dm";
     },
     send: async (channel, message, file, images) => {
@@ -71,8 +73,14 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
     edit: async (channel, id, message, file) => {
       calls.push({ call: `edit ${id}`, channel, message, file: file?.name });
     },
-    editReply: async (_app, _token, content) => void calls.push({ call: `editReply ${content}` }),
-    deleteReply: async () => void calls.push({ call: "deleteReply" }),
+    editReply: async (_app, _token, content) => {
+      if (replyGone()) throw new Error("Discord PATCH failed: 404 Unknown Message");
+      calls.push({ call: `editReply ${content}` });
+    },
+    deleteReply: async () => {
+      if (replyGone()) throw new Error("Discord DELETE failed: 404 Unknown Message");
+      calls.push({ call: "deleteReply" });
+    },
     delete: async (_channel, id) => void calls.push({ call: `delete ${id}` }),
     tokenRejected: async () => {
       const rejected = tokenAnswers.length ? tokenAnswers.shift()! : true;
@@ -86,6 +94,7 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
       followUps.push(`post f${sent}`);
       return `f${sent}`;
     },
+    editFollowUp: async (_app, _token, id, content) => void followUps.push(`edit ${id} ${content}`),
     deleteFollowUp: async (_app, _token, id) => void followUps.push(`delete ${id}`),
   };
   const options = (limits?: PendingLimits) => ({
@@ -101,8 +110,8 @@ function recordingApi(failDm = false, tokenAnswers: boolean[] = [], followUpLimi
 test("DMs the card at once, then sends the finished proof as a new message so it notifies", async () => {
   const { api, calls, options } = recordingApi();
   await deliverProof(api, request, options());
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
-  const first = calls[1], last = calls[5];
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "wait 840000", "check dead", "send", "delete m0"]);
+  const first = calls[1], last = calls[4];
   assert.equal(first!.file, undefined);
   assert.match(field(first!.message!, "Proof file")!, /Arrives <t:1800000900:R>/);
   assert.equal(last!.file, "message-9.proof.json");
@@ -112,7 +121,7 @@ test("DMs the card at once, then sends the finished proof as a new message so it
 test("waits while Discord still accepts the token", async () => {
   const { api, calls, options } = recordingApi(false, [false, false]);
   await deliverProof(api, request, options());
-  assert.deepEqual(calls.slice(3).map((c) => c.call),
+  assert.deepEqual(calls.slice(2).map((c) => c.call),
     ["wait 840000", "check alive", "wait 30000", "check alive", "wait 30000", "check dead", "send", "delete m0"]);
   assert.equal(calls.at(-2)!.file, "message-9.proof.json");
 });
@@ -140,11 +149,45 @@ test("refuses when too many proofs are waiting, and frees the slot afterwards", 
   assert.ok(limits.reserve("6"), "the slot was released");
 });
 
-test("leaves an error in the hidden reply when the DM fails", async (t) => {
+test("turns the last follow-up into an error when the DM fails, since the hidden reply is gone", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { api, calls, options, followUps } = recordingApi(true, [], 6);
+  await deliverProof(api, request, options());
+  assert.deepEqual(calls.map((c) => c.call), ["openDm"]);
+  assert.deepEqual(followUps.slice(-2), ["limit", "edit f5 Couldn't DM you. Allow DMs from this app and try again."]);
+});
+
+test("the hidden reply shows the error if no follow-up could be posted", async (t) => {
   t.mock.method(console, "error", () => {});
   const { api, calls, options } = recordingApi(true);
+  api.followUp = async () => { throw new Error("Follow-up failed: 500 "); };
   await deliverProof(api, request, options());
   assert.deepEqual(calls.map((c) => c.call), ["openDm", "editReply Couldn't DM you. Allow DMs from this app and try again."]);
+});
+
+test("opening the DM is tried again after a network error", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { api, calls, options } = recordingApi(false, [], 6);
+  const openDm = api.openDm;
+  let tries = 0;
+  api.openDm = async (id) => {
+    if (++tries === 1) throw new TypeError("fetch failed");
+    return openDm(id);
+  };
+  await deliverProof(api, request, options());
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send"]);
+});
+
+test("a network error at startup is tried again, a bad token is not", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let tries = 0;
+  const offlineTwice = async () => { if (++tries <= 2) throw new TypeError("fetch failed"); return "app"; };
+  assert.equal(await retried(offlineTwice, async () => {}), "app");
+  assert.equal(tries, 3);
+  tries = 0;
+  const badToken = async () => { tries++; throw new Error("Discord GET failed: 401 Unauthorized"); };
+  await assert.rejects(retried(badToken, async () => {}), /401/);
+  assert.equal(tries, 1);
 });
 
 test("the message is an embed with avatar, name and @username", () => {
@@ -208,7 +251,7 @@ test("edits the waiting DM if the finished proof can't be sent as a new message"
 
 test("a send that fails for a passing reason is tried again, a refusal is not", async (t) => {
   t.mock.method(console, "error", () => {});
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   const send = api.send;
   let tries = 0;
   api.send = async (...args) => {
@@ -221,7 +264,7 @@ test("a send that fails for a passing reason is tried again, a refusal is not", 
 });
 
 test("two proofs to the same DM never mix: each one's messages come together, in order", async () => {
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   const send = api.send;
   // The first proof's sends are slow, so without the queue the second would get in between.
   api.send = async (channel, message, file, images) => {
@@ -270,18 +313,22 @@ test("the whole embed stays within Discord's 6000 character limit", () => {
 });
 
 test("once the token's follow-ups are used up, the file is sent at once", async () => {
-  const { api, calls, options, followUps, shown } = recordingApi(false, [], 2);
+  const { api, calls, options, followUps, shown } = recordingApi(false, [], 6);
   await deliverProof(api, request, options());
   // Each one is deleted before the next, so only one shows at a time.
-  assert.deepEqual(followUps, ["post f0", "delete f0", "post f1", "delete f1", "limit"]);
-  assert.deepEqual(shown, ["Securing proof 1/6", "Securing proof 2/6", "Securing proof 3/6"]);
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply"]);
+  // The last one stays until the proof has arrived.
+  assert.deepEqual(followUps, [
+    "post f0", "delete f0", "post f1", "delete f1", "post f2", "delete f2",
+    "post f3", "delete f3", "post f4", "delete f4", "post f5", "limit", "delete f5",
+  ]);
+  assert.deepEqual(shown, [1, 2, 3, 4, 5, 6, 6].map((n) => `Securing proof ${n}/6`));
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send"]);
   assert.equal(calls[1]!.file, "message-9.proof.json");
   assert.equal(field(calls[1]!.message!, "Proof file"), undefined);
 });
 
 test("attachment hashes signed by the bot go into the proof file", async () => {
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   const hashes = { statement_b64: "c3RhdGVtZW50", signature: "ab" };
   const seen: string[] = [];
   await deliverProof(api, request, {
@@ -301,7 +348,7 @@ function keepFile(keep: { dir: string; copy: (a: Attachment, f: KeptFile) => voi
 }
 
 test("the bot's copies of the attachments go with the proof, and the embed shows the copy", async () => {
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   const withFiles: ProveRequest = {
     ...request,
     message: {
@@ -331,7 +378,7 @@ test("the bot's copies of the attachments go with the proof, and the embed shows
 });
 
 test("a file too big for one upload comes after the proof in parts, in messages of its own", async () => {
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   const small = { id: "41", filename: "a.png", size: 3, url: "https://cdn.discordapp.com/attachments/3/41/a.png", content_type: "image/png" };
   const big = { id: "44", filename: "film.mp4", size: 45 * 1024 * 1024, url: "https://cdn.discordapp.com/attachments/3/44/film.mp4" };
   const copiesDir = mkdtempSync(join(tmpdir(), "copies-"));
@@ -358,7 +405,7 @@ test("a file too big for one upload comes after the proof in parts, in messages 
 
 test("if Discord refuses the copies, the proof goes without them", async (t) => {
   t.mock.method(console, "error", () => {});
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   const a = { id: "41", filename: "refused.png", size: 3, url: "https://cdn.discordapp.com/attachments/3/41/refused.png", content_type: "image/png" };
   await deliverProof(api, { ...request, message: { ...message, attachments: [a] } }, {
     ...options(),
@@ -372,7 +419,7 @@ test("if Discord refuses the copies, the proof goes without them", async (t) => 
 
 test("the proof is still sent if hashing fails", async (t) => {
   t.mock.method(console, "error", () => {});
-  const { api, calls, options } = recordingApi(false, [], 2);
+  const { api, calls, options } = recordingApi(false, [], 6);
   await deliverProof(api, request, { ...options(), hashAttachments: async () => { throw new Error("down"); } });
   assert.deepEqual(JSON.parse(calls[1]!.data!), request.proof);
 });
@@ -414,12 +461,12 @@ test("if the follow-ups can't be used up, the proof waits for the token to die",
   await deliverProof(api, request, options());
   assert.equal(followUps.filter((f) => f.startsWith("post")).length, 20);
   assert.equal(followUps.filter((f) => f.startsWith("delete")).length, 20);
-  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "deleteReply", "wait 840000", "check dead", "send", "delete m0"]);
+  assert.deepEqual(calls.map((c) => c.call), ["openDm", "send", "wait 840000", "check dead", "send", "delete m0"]);
 });
 
 test("each use is recorded with how the proof was delivered", async () => {
   const delivered: string[] = [];
-  const instant = recordingApi(false, [], 2);
+  const instant = recordingApi(false, [], 6);
   await deliverProof(instant.api, request, { ...instant.options(), record: (u) => void delivered.push(u.delivery) });
   const waiting = recordingApi();
   await deliverProof(waiting.api, request, { ...waiting.options(), record: (u) => void delivered.push(u.delivery) });

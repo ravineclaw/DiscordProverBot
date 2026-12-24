@@ -2,7 +2,7 @@ import { openAsBlob } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { heldBytes, type AttachmentHashes, type KeptFile } from "./attest.ts";
-import type { DiscordApi, ProofFile } from "./discord.ts";
+import { retried, type DiscordApi, type ProofFile } from "./discord.ts";
 import { proofFileText, type Proof } from "./proof.ts";
 import { buildProofMessage, copyName, TOKEN_LIFETIME_SECONDS } from "./summary.ts";
 import { usageOf, type Delivery, type Usage } from "./stats.ts";
@@ -145,22 +145,6 @@ export function inOrder<T>(channel: string, run: () => Promise<T>): Promise<T> {
   return result;
 }
 
-// A send that fails for a passing reason (Discord down, network, timeout) is tried again before
-// moving on, so nothing is skipped. A refusal (4xx other than 429, which request() already waits out) is final.
-const RETRIES = 4;
-async function retried<T>(send: () => Promise<T>, pause: (ms: number) => Promise<void>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await send();
-    } catch (error) {
-      const status = Number(/ failed: (\d{3}) /.exec(error instanceof Error ? error.message : "")?.[1]);
-      if ((status >= 400 && status < 500) || attempt >= RETRIES) throw error;
-      logError(error);
-      await pause(2000 * 2 ** attempt);
-    }
-  }
-}
-
 /** Sends with the copies, or without them if Discord refuses the upload, so the proof still arrives. */
 async function sendProof(
   api: DiscordApi,
@@ -291,7 +275,7 @@ async function post(
     .catch((error) => (logError(error), undefined))
     .finally(() => void (hashedAt = Date.now()));
   const build = builder({ interaction, message, invoker, proof }, verifierUrl);
-  const instant = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
+  const { locked: instant, last } = await useUpFollowUps(api, appId, token, options.pause ?? sleep);
   const attachmentHashes = await hashing;
   if (attachmentHashes) proof = { ...proof, attachment_hashes: attachmentHashes };
   // Copies only go with a signed hash, so each one can be checked against it on the verifier.
@@ -304,7 +288,7 @@ async function post(
   const below = after.map((c) => c.id);
   const posted: Posted[] = [];
   try {
-    const channel = await api.openDm(invoker.id);
+    const channel = await retried(() => api.openDm(invoker.id), pause);
     // The proof first, then the files that didn't fit on it, as one turn of the DM's queue.
     // A proof that has to wait sends those files after its finished message instead.
     await inOrder(channel, async () => {
@@ -323,9 +307,12 @@ async function post(
   if (!kept.length) await deleteCopies(all, madeDir ? dir : undefined);
   else for (const c of all) if (!kept.includes(c)) c.release();
 
+  // Discord turns the first follow-up into the hidden reply, so that reply is gone once the first
+  // is deleted. The last follow-up, still on screen, takes its place.
+  const noDm = "Couldn't DM you. Allow DMs from this app and try again.";
   await (delivered
-    ? api.deleteReply(appId, token)
-    : api.editReply(appId, token, "Couldn't DM you. Allow DMs from this app and try again.")
+    ? last ? api.deleteFollowUp(appId, token, last) : api.deleteReply(appId, token)
+    : last ? api.editFollowUp(appId, token, last, noDm) : api.editReply(appId, token, noDm)
   ).catch(logError);
   note(options, { interaction, message, invoker, proof }, !delivered ? "no_dm" : instant ? "instant" : "delayed");
   if (!posted.length) return;
@@ -345,34 +332,40 @@ async function post(
 }
 
 const MAX_FOLLOW_UPS = 20;
-// How many follow-ups Discord allowed per interaction when tested on 2026-12-03. Only used for the count shown.
+// How many follow-ups Discord allowed per interaction when tested on 2026-12-03. Used for the count
+// shown and to tell which one is the last.
 const EXPECTED_FOLLOW_UPS = 6;
 // How long each count stays on screen before the next one.
 const SHOW_EACH_MS = 500;
 
 /**
- * Posts hidden follow-ups until Discord refuses any more, then deletes them. Deleting
+ * Posts hidden follow-ups until Discord refuses any more, deleting all but the last. Deleting
  * them does not give the token its follow-ups back, so it can no longer post anything.
- * True only once Discord has said the limit is reached.
+ * locked is true only once Discord has said the limit is reached. last is the follow-up left
+ * on screen, for the caller to delete or turn into an error.
  */
 export async function useUpFollowUps(
   api: DiscordApi,
   appId: string,
   token: string,
   pause: (ms: number) => Promise<void> = sleep,
-): Promise<boolean> {
+): Promise<{ locked: boolean; last?: string }> {
+  let last: string | undefined;
   try {
     for (let i = 0; i < MAX_FOLLOW_UPS; i++) {
       const id = await api.followUp(appId, token, `Securing proof ${Math.min(i + 1, EXPECTED_FOLLOW_UPS)}/${EXPECTED_FOLLOW_UPS}`);
-      if (id === "limit") return true;
+      if (id === "limit") return { locked: true, last };
+      if (last) await api.deleteFollowUp(appId, token, last).catch(logError);
+      last = undefined;
       // Deleted at once, so at most one hidden message shows at a time, in place of "thinking".
       await pause(SHOW_EACH_MS);
-      await api.deleteFollowUp(appId, token, id).catch(logError);
+      if (i + 1 >= EXPECTED_FOLLOW_UPS) last = id;
+      else await api.deleteFollowUp(appId, token, id).catch(logError);
     }
   } catch (error) {
     logError(error);
   }
-  return false;
+  return { locked: false, last };
 }
 
 /**

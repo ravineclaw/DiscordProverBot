@@ -42,6 +42,7 @@ export interface DiscordApi {
   tokenRejected(applicationId: string, token: string): Promise<boolean>;
   /** Posts a hidden follow-up and returns its ID, or "limit" once Discord refuses any more. */
   followUp(applicationId: string, token: string, content: string): Promise<string | "limit">;
+  editFollowUp(applicationId: string, token: string, messageId: string, content: string): Promise<void>;
   deleteFollowUp(applicationId: string, token: string, messageId: string): Promise<void>;
 }
 
@@ -76,6 +77,25 @@ export async function request(
       throw new Error(`Discord ${init.method ?? "GET"} failed: ${response.status} ${await response.text()}`);
     }
     return response;
+  }
+}
+
+// A call that fails for a passing reason (Discord down, network, timeout) is tried again before
+// giving up. A refusal (4xx other than 429, which request() already waits out) is final.
+const RETRIES = 4;
+export async function retried<T>(
+  call: () => Promise<T>,
+  pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const status = Number(/ failed: (\d{3}) /.exec(error instanceof Error ? error.message : "")?.[1]);
+      if ((status >= 400 && status < 500) || attempt >= RETRIES) throw error;
+      console.error(error instanceof Error ? error.message : error);
+      await pause(2000 * 2 ** attempt);
+    }
   }
 }
 
@@ -150,6 +170,10 @@ export function discordApi(botToken: string): DiscordApi {
         throw new Error(`Follow-up failed: ${response.status} ${body.code ?? ""}`);
       }
       throw new Error("Follow-up rate limited");
+    },
+
+    async editFollowUp(applicationId, token, messageId, content) {
+      await request(`/webhooks/${applicationId}/${token}/messages/${messageId}`, json("PATCH", { content }));
     },
 
     async deleteFollowUp(applicationId, token, messageId) {
